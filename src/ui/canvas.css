@@ -1,0 +1,485 @@
+.flow-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 19px;
+  border-bottom: 1px solid var(--border);
+  height: 62px;
+  flex: none;
+  background: var(--surface);
+}
+.flow-heading {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-left: 4px;
+}
+.flow-heading strong {
+  font-size: 15px;
+}
+.flow-heading small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.jump-next {
+  margin-right: 5px;
+  padding: 5px 8px;
+  max-width: clamp(135px, 27cqw, 320px);
+  font-size: 12px;
+  color: var(--secondary);
+  min-width: 0;
+}
+.jump-next:hover {
+  background: var(--subtle);
+}
+.jump-next.live {
+  color: var(--accent-dark);
+  background: var(--accent-bg);
+}
+.jump-next.error {
+  color: var(--red);
+  background: var(--red-bg);
+}
+@container (max-width:695px) {
+  .jump-next {
+    display: none;
+  }
+}
+.view-switch {
+  padding: 3px;
+  background: var(--subtle);
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.view-switch .icbtn {
+  width: 30px;
+  height: 26px;
+  color: var(--muted);
+}
+.view-switch .icbtn.on {
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: 0 1px 4px #162a4120;
+}
+.run-flow,
+.add-node {
+  height: 34px;
+  padding: 0 13px;
+  gap: 7px;
+}
+.add-node {
+  border-color: var(--border);
+}
+.run-flow.working {
+  background: var(--orange);
+}
+.canvas-view {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--canvas);
+}
+.canvas-view .react-flow {
+  --xy-background-color: var(--canvas);
+  --xy-handle-background-color: var(--surface);
+  --xy-handle-border-color: var(--wire);
+  --xy-edge-stroke: var(--wire);
+  --xy-node-background-color: var(--surface);
+  --xy-connectionline-stroke: var(--accent);
+  --xy-connectionline-stroke-width: 2;
+  --xy-edge-stroke-selected: var(--accent);
+}
+.canvas-view .react-flow__node {
+  border: 0;
+  box-shadow: none;
+  background: none;
+  box-sizing: border-box;
+  font-size: 13px;
+  color: var(--ink);
+  border-radius: 13px;
+}
+.canvas-view .react-flow__node:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.canvas-view .react-flow__handle {
+  height: 9px;
+  width: 9px;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1.7px solid var(--wire);
+  transition:
+    box-shadow 0.15s,
+    background-color 0.15s;
+}
+.canvas-view .picked .react-flow__handle,
+.canvas-view .completed .react-flow__handle {
+  border-color: var(--mint);
+}
+.canvas-view .react-flow__handle.connectable:hover,
+.canvas-view .react-flow__handle.connectingto {
+  background: var(--mint);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--mint) 24%, transparent);
+  border-color: var(--mint);
+}
+.canvas-view .flow-card {
+  height: 100%;
+  width: 100%;
+  border: 1px solid var(--strong);
+  border-radius: 13px;
+  background: var(--surface);
+  cursor: grab;
+  box-shadow:
+    0 2px 3px #162a4106,
+    0 3px 11px #162a4106;
+  transition:
+    border-color 0.14s,
+    box-shadow 0.15s;
+  overflow: visible;
+}
+.canvas-view .flow-card:hover {
+  border-color: var(--sub);
+  box-shadow: var(--deep);
+}
+.canvas-view .flow-card.picked {
+  border-color: var(--mint);
+  box-shadow:
+    0 0 0 0.9px var(--mint),
+    0 0 0 5px color-mix(in srgb, var(--mint) 11%, transparent),
+    0 3px 6px #0935270a;
+}
+.flow-card.running:not(.picked) {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px var(--blue-bg);
+}
+.flow-card .flow-main {
+  display: flex;
+  align-items: center;
+  padding: 0 13px 0 16px;
+  gap: 12px;
+  height: 75px;
+}
+.flow-card .flow-main h3 {
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.15px;
+  line-height: 1.6;
+}
+.flow-card .flow-meta {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+  margin-top: 2px;
+}
+.flow-card .node-config {
+  width: 22px;
+  height: 24px;
+  align-self: flex-start;
+  margin: 13px -4px 0 -11px;
+}
+.flow-card .flow-foot {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 43px;
+  border-top: 1px solid var(--divider);
+  margin: 0 15px;
+}
+.flow-card .owner,
+.flow-card .state {
+  font-size: 11.7px;
+}
+.node-owner {
+  height: 25px;
+  padding: 0 4px;
+  margin: 0 -4px;
+}
+.node-owner:hover,
+.bubble-count:hover {
+  background: var(--subtle);
+}
+.flow-card .bubble-count {
+  font-size: 11.5px;
+  gap: 3px;
+  color: var(--muted);
+  border-radius: 4px;
+  padding: 3px;
+}
+.flow-card .state > svg {
+  stroke-width: 2.1;
+}
+.flow-card.locked .flow-meta,
+.flow-card.locked .owner {
+  color: var(--muted);
+}
+.flow-card.locked {
+  border-color: var(--border);
+}
+.flow-card.locked .glyph {
+  filter: saturate(0.76);
+}
+.canvas-view .compact-card {
+  display: flex;
+  align-items: center;
+  border-radius: 11px;
+}
+.compact-card .flow-main {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  padding: 0 11px 0 14px;
+  gap: 10px;
+}
+.compact-card .flow-main h3 {
+  font-size: 14px;
+}
+.compact-card .flow-meta {
+  margin-top: 1px;
+  font-size: 11.7px;
+}
+.compact-card .glyph {
+  height: 33px;
+  width: 33px;
+  border-radius: 9px;
+}
+.compact-card .flow-foot {
+  flex: none;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 3px;
+  border: 0;
+  margin: 0 14px 0 0;
+  height: auto;
+}
+.compact-card .flow-foot .grow {
+  display: none;
+}
+.compact-card .state {
+  font-size: 11.8px;
+}
+.compact-card .owner {
+  font-size: 11.5px;
+}
+.compact-card .node-owner {
+  height: 19px;
+}
+.canvas-view .overview-card {
+  border-radius: 10px;
+}
+.overview-card .flow-main {
+  padding: 0 11px;
+  gap: 8px;
+  height: 43px;
+}
+.overview-card .flow-main h3 {
+  font-size: 14.5px;
+}
+.overview-card .flow-meta {
+  display: none;
+}
+.overview-card .glyph {
+  width: 27px;
+  height: 27px;
+  border-radius: 7px;
+}
+.overview-card .glyph svg {
+  width: 16px;
+}
+.overview-card .flow-foot {
+  margin: 0 12px;
+  height: 30px;
+  gap: 3px;
+}
+.overview-card .owner,
+.overview-card .state {
+  font-size: 11.6px;
+  gap: 4px;
+}
+.phase-title,
+.future {
+  width: 100%;
+  height: 100%;
+}
+.phase-title {
+  gap: 9px;
+  font-size: 15px;
+  justify-content: center;
+  color: var(--ink);
+}
+.phase-title:hover {
+  color: var(--accent);
+  background: var(--hover);
+}
+.phase-title > b {
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-size: 12px;
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  border-radius: 8px;
+}
+.phase-title small,
+.phase-title svg {
+  color: var(--muted);
+}
+.future {
+  flex-direction: column;
+  border: 1px dashed var(--strong);
+  color: var(--muted);
+  font-weight: 500;
+  background: var(--side);
+  border-radius: 11px;
+}
+.future:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.portal {
+  width: 100%;
+  height: 100%;
+  gap: 10px;
+  border: 1.3px dashed var(--strong);
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  color: var(--secondary);
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 570;
+}
+.portal span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 450;
+}
+.portal:hover {
+  color: var(--accent);
+  border-color: var(--mint);
+  background: var(--surface);
+}
+.canvas-view .react-flow__edge {
+  cursor: pointer;
+}
+.canvas-view .react-flow__edge:hover path:first-child {
+  stroke: var(--accent) !important;
+}
+.canvas-view .react-flow__panel {
+  margin: 18px;
+}
+.dock,
+.float-icon,
+.map {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  border-radius: 10px;
+}
+.dock {
+  display: flex;
+  align-items: center;
+  padding: 4px;
+  gap: 1px;
+}
+.dock .icbtn,
+.dock .zoom,
+.dock .layout-btn {
+  height: 30px;
+  color: var(--secondary);
+}
+.dock .icbtn {
+  width: 31px;
+}
+.dock .icbtn.toggled {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+.dock i {
+  height: 17px;
+  background: var(--border);
+  width: 1px;
+  margin: 0 4px;
+}
+.dock .zoom {
+  font-size: 11.5px;
+  font-weight: 560;
+  width: 43px;
+  font-variant-numeric: tabular-nums;
+}
+.dock .layout-btn {
+  padding: 0 9px;
+  font-size: 12px;
+  gap: 6px;
+}
+.dock button:hover {
+  background: var(--hover);
+}
+.canvas-view .react-flow__minimap {
+  background: var(--surface);
+  overflow: hidden;
+}
+.float-icon {
+  height: 33px;
+  width: 34px;
+  border-radius: 7px;
+}
+@container (max-width:624px) {
+  .flow-tools {
+    padding: 0 12px;
+    gap: 7px;
+    height: 56px;
+  }
+  .flow-heading small {
+    display: none;
+  }
+  .add-node,
+  .run-flow {
+    padding: 0 10px;
+  }
+}
+@container (max-width:493px) {
+  .flow-heading strong {
+    font-size: 13px;
+  }
+  .add-node span {
+    display: none;
+  }
+  .map {
+    display: none !important;
+  }
+  .flow-tools {
+    gap: 6px;
+  }
+  .flow-heading {
+    margin-left: 1px;
+  }
+  .flow-tools .run-flow {
+    font-size: 12px;
+  }
+  .view-switch .icbtn {
+    width: 25px;
+  }
+  .dock .layout-btn {
+    font-size: 0;
+    gap: 0;
+  }
+}
+@container (max-width:368px) {
+  .flow-heading {
+    display: none;
+  }
+  .dock {
+    gap: 0;
+  }
+  .dock .icbtn {
+    width: 26px;
+  }
+  .canvas-view .react-flow__panel {
+    margin: 9px;
+  }
+}

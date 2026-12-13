@@ -1,0 +1,680 @@
+import { realpathSync, statSync, mkdirSync } from 'node:fs'
+import { isAbsolute, normalize, sep, join, dirname } from 'node:path'
+import { assignment, botSummary, botOf } from '../shared/bots.ts'
+import { temporaryDshModel } from './agents/dsh.ts'
+import { cautious } from '../shared/catalog.ts'
+import type { Store } from './store.ts'
+import {
+  change,
+  begin,
+  settle,
+  createFlow,
+  node,
+  ready,
+  isWrite,
+  isManual,
+  executor,
+  effectiveModel,
+  output,
+  notice,
+  step,
+  finishMerge,
+  blockers,
+} from '../shared/workflow.ts'
+import { Spaces } from './spaces.ts'
+import { deliver } from '../shared/delivery.ts'
+import { compose, defaultsFor } from '../shared/prompts.ts'
+import { names } from '../shared/types.ts'
+import { blankId, defaultId, templateInfo } from '../shared/templates.ts'
+import type {
+  Agent,
+  AgentConfig,
+  Workflow,
+  Step,
+  Settings,
+  Action,
+  ProjectInput,
+  Notice,
+  RunInfo,
+  Probe,
+  Result,
+  Trace,
+  Snapshot,
+  DeliveryRequest,
+  ChatInput,
+} from '../shared/types.ts'
+import { example, demoJob } from './example.ts'
+import { probe } from './agents/probe.ts'
+import { cliArgs, launch, makeCommand } from './agents/process.ts'
+import { cleanLog } from './agents/stream.ts'
+import { snapshot as workingTree, changes } from './changes.ts'
+
+type Active = {
+  flow: string
+  id: string
+  root: string
+  write: boolean
+  cancelled: boolean
+  consulting?: boolean
+  space?: string
+  stop?: () => void
+}
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
+const key = (p: string) =>
+  (process.platform === 'win32' ? normalize(p).toLowerCase() : normalize(p)).replace(/[\\/]+$/, '') + sep
+export class Engine {
+  db: Store
+  load: Parameters<typeof compose>[3]
+  notify: (n: Notice) => void
+  private active = new Map<string, Active>()
+  private probes: Partial<Record<Agent, Probe>> = {}
+  private checks = new Map<string, Promise<Probe>>()
+  private queued = new Set<string>()
+  private closed = false
+  private spaces?: Spaces
+  private chatDir?: string
+  private merging = new Map<string, string>()
+  constructor(
+    db: Store,
+    load: Parameters<typeof compose>[3],
+    notify: (n: Notice) => void,
+    copyRoot?: string,
+  ) {
+    if (copyRoot) {
+      this.spaces = new Spaces(copyRoot)
+      this.chatDir = join(dirname(copyRoot), 'chats')
+    }
+    this.db = db
+    this.load = load
+    this.notify = notify
+  }
+  get busy() {
+    return this.active.size > 0 || this.merging.size > 0
+  }
+  get running() {
+    return this.active.size
+  }
+  private refresh(flow?: string) {
+    this.notify({ kind: 'refresh', flow })
+  }
+  sample(scenario?: 'parallel') {
+    const w = example(this.db, this.load, scenario)
+    this.db.last = w.id
+    return w
+  }
+  snapshot(id?: string, remember = true): Snapshot {
+    let ids = this.db.list()
+    if (!ids.length) {
+      this.sample()
+      ids = this.db.list()
+    }
+    const key = id || ids.find(r => r.id === this.db.last)?.id || ids[0].id
+    if (remember && this.db.last !== key) this.db.last = key
+    return {
+      flow: this.db.get(key),
+      templates: [
+        ...[defaultId, blankId].map(id => templateInfo(id, this.db.template(id))),
+        ...this.db.templates(),
+      ],
+      defaultTemplate: this.db.defaultTemplate,
+      summaries: ids.filter(i => !i.chat),
+      chats: ids.filter(i => i.chat),
+      settings: this.db.settings,
+      probes: this.probes,
+      runs: this.db.runs(key),
+    }
+  }
+  chat(p: ChatInput) {
+    const w = createFlow(
+      { name: '新对话', goal: '', root: p.root, agent: p.agent },
+      this.db.template(blankId),
+    )
+    if (p.root) {
+      if (!isAbsolute(p.root) || !statSync(p.root).isDirectory()) throw Error('请选择本机工程目录')
+      w.root = realpathSync.native(p.root)
+    } else {
+      if (!this.chatDir) throw Error('缺少本地对话目录')
+      w.root = join(this.chatDir, w.id)
+      mkdirSync(w.root, { recursive: true })
+    }
+    w.chat = { bound: !!p.root }
+    w.origin = '独立对话'
+    w.stages = ['独立对话']
+    w.steps = [
+      {
+        ...step('dialog', '独立对话', 'custom', 0, []),
+        ...assignment(p.bot, p.agent, p.model),
+        write: !!p.write && !!p.root,
+        materials: false,
+      },
+    ]
+    this.db.save(w)
+    this.db.last = w.id
+    this.refresh()
+    return w
+  }
+  renameChat(id: string, name: string) {
+    const w = this.db.get(id)
+    if (!w.chat) throw Error('该项目不是独立对话')
+    w.name = name
+    w.updated = Date.now()
+    this.db.save(w)
+    this.refresh(id)
+  }
+  draft(id: string, name?: string) {
+    const graph = this.db.template(id)
+    const w = createFlow(
+      {
+        root: '',
+        name: name || graph.name + ' · 编排草稿',
+        goal: '',
+        agent: graph.agent || this.db.settings.defaultAgent,
+      },
+      graph,
+    )
+    w.demo = true
+    this.db.save(w)
+    this.db.last = w.id
+    return w
+  }
+  create(p: ProjectInput, materials?: { name: string; content: string }[], templateId?: string) {
+    if (!isAbsolute(p.root)) throw Error('请选择绝对路径的项目目录')
+    let root
+    try {
+      root = realpathSync.native(p.root)
+      if (!statSync(root).isDirectory()) throw Error()
+    } catch {
+      throw Error('项目目录不可访问，请确认目录存在且有访问权限')
+    }
+    if (!p.name.trim()) throw Error('请给流程取名')
+    const w = createFlow({ ...p, root }, this.db.template(templateId || this.db.defaultTemplate))
+    if (materials?.length) change(w, { type: 'materials', items: materials })
+    this.db.save(w)
+    this.db.last = w.id
+    return w
+  }
+  deliver(request: DeliveryRequest & { preview?: boolean; expected?: number }) {
+    this.editable(request.flow)
+    this.editable(request.target)
+    const source = this.db.get(request.flow)
+    const dest = request.flow === request.target ? source : this.db.get(request.target)
+    const result = deliver(source, dest, request)
+    if (!request.preview) {
+      this.db.transfer(source, dest)
+      this.refresh()
+    }
+    return result
+  }
+  settings(value: Settings) {
+    const prev = this.db.settings
+    const changed = (Object.keys(value.agents) as Agent[]).filter(
+      a => JSON.stringify(value.agents[a]) !== JSON.stringify(prev.agents[a]),
+    )
+    if (this.busy && changed.length) throw Error('运行结束后才能修改执行器配置')
+    this.db.settings = value
+    for (const a of changed) delete this.probes[a]
+    this.refresh()
+    if (value.concurrency !== prev.concurrency) this.tick()
+    return changed
+  }
+  async inspect(agent: Agent, value?: AgentConfig) {
+    const cfg = value || this.db.settings.agents[agent]
+    const tag = agent + JSON.stringify(cfg)
+    if (this.checks.has(tag)) return this.checks.get(tag)!
+    const promise = probe(agent, cfg)
+    this.checks.set(tag, promise)
+    try {
+      const result = await promise
+      if (!this.closed && JSON.stringify(cfg) === JSON.stringify(this.db.settings.agents[agent])) {
+        this.probes[agent] = result
+        this.refresh()
+      }
+      return result
+    } finally {
+      this.checks.delete(tag)
+    }
+  }
+  private editable(id: string) {
+    if (this.merging.has(id)) throw Error('合入中，请稍后再操作此流程')
+  }
+  private storage() {
+    if (!this.spaces) throw Error('未配置隔离工作区')
+    return this.spaces
+  }
+  spacePath(flow: string, id: string) {
+    const w = this.db.get(flow),
+      s = node(w, id)
+    if (!s.space || w.demo) throw Error('没有可用的隔离区')
+    return this.storage().path(s.space)
+  }
+  private pendingMerge(flow: string, id: string) {
+    const w = this.db.get(flow),
+      s = node(w, id)
+    if (!s.merge || !s.space || s.status === 'done' || blockers(w, s).length)
+      throw Error('尚未完成独立审查或已合入')
+    return { w, s, space: s.space }
+  }
+  async mergePreview(flow: string, id: string) {
+    const { w, s, space } = this.pendingMerge(flow, id)
+    if (w.demo)
+      return { digest: '0'.repeat(64), content: '演练只模拟合入，不会操作任何文件。', files: [], root: '' }
+    const patch = await this.storage().preview(w.root, space)
+    const review = w.steps.find(n => n.space === s.space && n.kind === 'review')
+    if (!review?.reviewed || review.reviewed !== patch.digest)
+      patch.conflict = '隔离副本与审查时不一致。请先重新运行独立审查。'
+    return patch
+  }
+  async merge(flow: string, id: string, digest: string) {
+    this.editable(flow)
+    const { w, s, space } = this.pendingMerge(flow, id)
+    const root = key(w.root || w.id)
+    if (
+      !w.demo &&
+      (!this.allowed(w, { ...s, write: true, space: undefined }) ||
+        Array.from(this.active.values()).some(t => t.root === root))
+    )
+      throw Error('请等待同一项目当前批次的任务结束后再合入')
+    if (!w.demo && w.steps.find(n => n.space === space && n.kind === 'review')?.reviewed !== digest)
+      throw Error('请先完成对应版本的独立审查')
+    this.merging.set(flow, root)
+    try {
+      const files = w.demo ? [] : await this.storage().apply(w.root, space, digest)
+      const current = this.db.get(flow)
+      finishMerge(current, id, files)
+      this.db.save(current)
+      this.refresh(flow)
+      return current
+    } finally {
+      this.merging.delete(flow)
+      this.tick()
+    }
+  }
+  change(flow: string, op: Action) {
+    this.editable(flow)
+    const w = this.db.get(flow)
+    if (w.chat && op.type !== 'write' && op.type !== 'assign') throw Error('独立对话不使用工作流编排')
+    change(w, op)
+    this.db.save(w)
+    if (w.auto) this.queued.add(flow)
+    else this.queued.delete(flow)
+    this.refresh(flow)
+    this.tick()
+    return this.db.get(flow)
+  }
+  private allowed(w: Workflow, s: Step) {
+    const root = key(w.root || w.id)
+    const overlaps = (other: string) => other.startsWith(root) || root.startsWith(other)
+    if (Array.from(this.merging.values()).some(overlaps)) return false
+    if (w.demo) return true
+    const writing = isWrite(s) || cautious(executor(w, s))
+    return !Array.from(this.active.values()).some(task => {
+      if (!overlaps(task.root)) return false
+      if (s.space && task.space && s.space !== task.space) return false
+      if (s.space && !task.space) return task.write
+      if (!s.space && task.space) return writing
+      return task.write || writing
+    })
+  }
+  private tick() {
+    if (this.closed) return
+    const count = this.db.settings.concurrency
+    for (const id of this.queued) {
+      if (this.merging.has(id)) continue
+      if (this.active.size >= count) break
+      const w = this.db.get(id)
+      if (!w.auto) {
+        this.queued.delete(id)
+        continue
+      }
+      const todo = ready(w).filter(
+        s => !isManual(s) && s.kind !== 'challenge' && (!isWrite(s) || w.demo || w.writeAllowed),
+      )
+      for (const s of todo) {
+        if (this.active.size >= count) break
+        if (!this.allowed(w, s)) continue
+        try {
+          this.run(id, s.id, '')
+        } catch (err) {
+          const current = this.db.get(id)
+          const target = node(current, s.id)
+          target.status = 'error'
+          target.lastError = message(err)
+          current.auto = false
+          this.db.save(current)
+          this.queued.delete(id)
+          this.refresh(id)
+          break
+        }
+      }
+      if (!todo.length && !w.steps.some(s => s.status === 'running')) {
+        w.auto = false
+        this.db.save(w)
+        this.queued.delete(id)
+        this.refresh(id)
+      }
+    }
+  }
+  consult(flow: string, id: string, to: string, question: string, attach: boolean) {
+    if (this.closed) throw Error('窗口正在关闭')
+    if (!question.trim() || to === id) throw Error('请填写问题，并选择其他节点')
+    const w = this.db.get(flow),
+      source = node(w, id),
+      peer = node(w, to),
+      settings = this.db.settings
+    this.editable(flow)
+    if (w.exchanges?.some(q => q.from === id && q.status === 'running'))
+      throw Error('当前节点正在等待协作回复')
+    if (this.active.size >= settings.concurrency) throw Error('已达到并发上限，请等待当前执行结束')
+    const proxy = {
+      ...step(source.id, '协作 · ' + peer.title, 'custom', peer.phase, [], peer.skill),
+      bot: botOf(peer),
+      agent: peer.agent,
+      model: peer.model,
+      materials: false,
+    }
+    if (!this.allowed(w, proxy)) throw Error('当前项目正在写入，请在本次运行结束后操作')
+    const agent = executor(w, proxy)
+    const model = effectiveModel(agent, proxy, agent === 'demo' ? '' : settings.agents[agent].model)
+    const runId = crypto.randomUUID(),
+      start = Date.now()
+    if (attach && !output(source)) throw Error('当前没有可附带的有效产出')
+    proxy.prompt =
+      '这是节点间的一次只读协作。以「' +
+      peer.title +
+      '」的视角回答「' +
+      source.title +
+      '」提出的问题。只提供意见、证据与待确认点，不执行对方的开发任务，不替任何节点确认，也不递归调用其他 Agent。'
+    const user = JSON.stringify(
+      {
+        问题: question,
+        发起方产出: attach ? output(source) : undefined,
+        接收方职责: peer.prompt || peer.title,
+      },
+      null,
+      2,
+    )
+    const prompt = compose(
+      { ...w, materials: [], steps: [proxy], tickets: [], goal: '' },
+      proxy,
+      user,
+      this.load,
+    )
+    if (prompt.length > 650000) throw Error('本次协作上下文过长，请精简')
+    const info: RunInfo = {
+      bot: botSummary(proxy),
+      id: runId,
+      node: id,
+      title: source.title + ' → ' + peer.title + ' · 协作',
+      flow,
+      status: 'running',
+      host: '',
+      command: '',
+      model,
+      agent,
+      start,
+    }
+    ;(w.exchanges ??= []).push({
+      id: runId,
+      from: id,
+      to,
+      fromTitle: source.title,
+      toTitle: peer.title,
+      fromInstance: source.instanceId,
+      toInstance: peer.instanceId,
+      question,
+      at: start,
+      attachment: attach ? source.revisions.length : undefined,
+      agent,
+      model,
+      status: 'running',
+    })
+    notice(source, '向「' + peer.title + '」发起协作')
+    source.messages.at(-1)!.runId = runId
+    w.updated = start
+    this.db.start(w, info, prompt)
+    const task: Active = {
+      flow,
+      id,
+      root: key(w.root || w.id),
+      write: cautious(agent),
+      cancelled: false,
+      consulting: true,
+    }
+    this.active.set(runId, task)
+    this.refresh(flow)
+    void this.execute(task, w, proxy, prompt, user, info, settings)
+    return runId
+  }
+  run(flow: string, id: string, text: string) {
+    if (this.closed) throw Error('窗口正在关闭')
+    this.editable(flow)
+    const w = this.db.get(flow),
+      s = node(w, id),
+      settings = this.db.settings
+    if (s.merge) throw Error('请在产出中核对并合入')
+    if (this.active.size >= settings.concurrency) throw Error('已达到并发上限，请等待当前执行结束')
+    if (!this.allowed(w, s)) throw Error('同一工程正在使用中。为避免并发写入，请在本次运行结束后操作。')
+    if (w.chat && !text.trim()) throw Error('请先输入消息')
+    const user = text.trim() || defaultsFor[s.kind]
+    if (w.chat && w.name === '新对话' && !s.messages.length)
+      w.name = Array.from(user.replace(/\s+/g, ' ')).slice(0, 32).join('')
+    if (s.kind === 'ask' && s.messages.slice(s.startIndex).some(m => m.role === 'ai') && !text.trim())
+      throw Error('请回答上一条问题')
+    const prompt = compose(w, s, user, this.load)
+    if (prompt.length > 650000) throw Error('本次上下文过长，请精简资料或拆分工作流。没有截断或发送。')
+    const runId = crypto.randomUUID()
+    begin(w, id, user, runId)
+    const agent = executor(w, s)
+    const model = effectiveModel(agent, s, agent === 'demo' ? '' : settings.agents[agent].model)
+    const info: RunInfo = {
+      bot: w.chat && !s.bot ? undefined : botSummary(s),
+      id: runId,
+      node: id,
+      title: s.title,
+      flow,
+      status: 'running',
+      start: Date.now(),
+      agent,
+      model,
+      host: '',
+      command: '',
+    }
+    this.db.start(w, info, prompt)
+    const task: Active = {
+      flow,
+      id,
+      root: key(w.root || w.id),
+      space: s.space,
+      write: isWrite(s) || cautious(agent),
+      cancelled: false,
+    }
+    this.active.set(runId, task)
+    this.refresh(flow)
+    void this.execute(task, w, s, prompt, user, info, settings)
+    return runId
+  }
+  private async execute(
+    task: Active,
+    w: Workflow,
+    s: Step,
+    prompt: string,
+    user: string,
+    r: RunInfo,
+    settings: Settings,
+  ) {
+    const emit = (event: Trace) => {
+      if (this.closed && !this.active.has(r.id)) return
+      if (!r.evidence) r.evidence = { tools: 0, results: 0, changes: 0, commands: 0 }
+      if (event.kind === 'tool') r.evidence.tools++
+      if (event.kind === 'result') {
+        r.evidence.results++
+        if (/^命令(?:完成|退出)/.test(event.title)) r.evidence.commands++
+      }
+      if (event.kind === 'git') r.evidence.changes += event.files?.length ?? 0
+      if (event.kind === 'session') {
+        r.session = event.detail
+        this.db.setRun(r)
+      }
+      this.db.append(r.id, event)
+      this.notify({ kind: 'trace', flow: w.id, node: s.id, runId: r.id, event })
+    }
+    let cwd = w.root
+    let reviewed: string | undefined
+    let patch: ReturnType<typeof temporaryDshModel> | undefined
+    let result: Result, baseline: Awaited<ReturnType<typeof workingTree>> | undefined
+    try {
+      const agent = r.agent
+      emit({
+        kind: 'status',
+        title: '准备 ' + names[agent],
+        detail: '已组装 ' + prompt.length.toLocaleString() + ' 字符的上下文',
+        at: Date.now(),
+      })
+      let job
+      if (agent === 'demo') {
+        r.host = '本地'
+        r.command = '固定演练 · 无外部调用'
+        job = demoJob(w, s, user, emit)
+      } else {
+        const found = this.probes[agent]
+        const p = found?.ok ? found : await this.inspect(agent)
+        if (task.cancelled) throw Error('已停止')
+        if (!p.ok) throw Error('无法启动 ' + names[agent] + '。请在执行器设置中检测路径。\n' + p.error)
+        if (s.space) {
+          emit({ kind: 'status', title: '准备独立 Git 副本 · ' + s.ticket, at: Date.now() })
+          cwd = await this.storage().prepare(w.root, s.space)
+          r.workspace = cwd
+          if (task.cancelled) throw Error('已停止')
+          if (s.kind === 'review') reviewed = (await this.storage().preview(w.root, s.space)).digest
+          emit({ kind: 'status', title: '使用隔离工作目录', detail: cwd, at: Date.now() })
+        }
+        if (task.write) {
+          emit({ kind: 'status', title: '记录 Git 工作区初始状态', at: Date.now() })
+          try {
+            baseline = await workingTree(cwd)
+          } catch {
+            emit({
+              kind: 'warning',
+              title: '无法对比 Git 工作区，本轮仅展示执行器动向',
+              detail: '当前目录可能不是 Git 仓库，或 Git 不可用、改动过多。',
+              at: Date.now(),
+            })
+          }
+          if (task.cancelled) throw Error('已停止')
+        }
+        if (agent === 'dsh' && r.model) patch = temporaryDshModel(r.model)
+        const args = cliArgs(agent, r.model, isWrite(s), p.version, !!w.chat && !w.chat.bound, patch?.path)
+        const cmd = makeCommand(p, cwd, args, settings.timeout * 60 * 1000)
+        r.host = p.host === 'wsl' ? 'WSL ' + (p.distro || '默认发行版') : '本机'
+        r.command = cmd.display || [p.path, ...args].join(' ')
+        r.version = p.version
+        emit({
+          kind: 'status',
+          title: '启动 ' + names[agent] + ' · ' + r.host,
+          detail: r.command + '\n' + cwd,
+          at: Date.now(),
+        })
+        job = launch(cmd, prompt, emit)
+      }
+      this.db.setRun(r)
+      task.stop = job.cancel
+      result = await job.result
+      if (reviewed && s.space && result.status === 'success') {
+        const patch = await this.storage().preview(w.root, s.space)
+        if (patch.digest !== reviewed) throw Error('审查期间隔离区发生变化，请重新审查')
+        emit({
+          kind: 'status',
+          title: '锁定本次审查差异 · ' + patch.files.length + ' 个文件',
+          detail: patch.digest,
+          at: Date.now(),
+        })
+      }
+    } catch (err) {
+      result = { status: 'error', text: '', error: cleanLog(message(err)) }
+    } finally {
+      patch?.dispose()
+    }
+    if (baseline && !this.closed) {
+      try {
+        const files = changes(baseline, await workingTree(cwd))
+        emit({
+          kind: 'git',
+          title: 'Git 工作区 · ' + files.length + ' 个文件发生变化',
+          at: Date.now(),
+          files,
+          detail: files.length
+            ? files.map(f => (f.before || '干净') + ' → ' + (f.after || '干净') + '  ' + f.path).join('\n')
+            : '未发现 Git 可见的文件变化，不包含忽略项。',
+        })
+      } catch {
+        emit({ kind: 'warning', title: '未能获取结束时的 Git 状态，请手动核对项目', at: Date.now() })
+      }
+    }
+    if (task.cancelled)
+      result = {
+        status: 'cancelled',
+        text: '',
+        error: '已请求停止，未确认本次结果。再次执行前请检查工作区。',
+      }
+    if (!this.active.has(r.id)) return
+    this.active.delete(r.id)
+    const latest = this.db.get(w.id)
+    if (task.consulting) {
+      const q = latest.exchanges?.find(item => item.id === r.id)
+      if (q) {
+        q.status = result.status
+        q.error = result.error
+        q.reply = result.text
+        latest.updated = Date.now()
+        notice(node(latest, q.from), '协作 · ' + q.toTitle + (q.status === 'success' ? ' 已回复' : ' 未完成'))
+      }
+    } else {
+      settle(latest, s.id, r.id, result, r.evidence)
+      if (reviewed && node(latest, s.id).status === 'done') node(latest, s.id).reviewed = reviewed
+    }
+    if (latest.exchanges?.at(-1)?.id === r.id && latest.exchanges.at(-1)?.revision)
+      latest.exchanges.at(-1)!.model = r.model
+    r.status = result.status
+    r.end = Date.now()
+    r.error = result.error
+    emit({
+      kind: r.status === 'error' ? 'error' : 'status',
+      at: r.end,
+      title: r.status === 'success' ? '收到最终答复' : r.status === 'cancelled' ? '已停止' : '执行失败',
+      detail: r.error,
+    })
+    this.db.finish(latest, r)
+    this.refresh(w.id)
+    this.tick()
+  }
+  stop(flow: string, id?: string, runId?: string) {
+    const w = this.db.get(flow)
+    w.auto = false
+    this.queued.delete(flow)
+    this.db.save(w)
+    for (const [run, task] of this.active)
+      if (task.flow === flow && (!id || task.id === id) && (!runId || run === runId)) {
+        task.cancelled = true
+        task.stop?.()
+      }
+    this.refresh(flow)
+  }
+  delete(id: string) {
+    this.editable(id)
+    this.db.delete(id)
+    this.queued.delete(id)
+    this.refresh()
+  }
+  shutdown() {
+    this.closed = true
+    this.queued.clear()
+    for (const task of this.active.values()) {
+      task.cancelled = true
+      task.stop?.()
+    }
+  }
+  dispose() {
+    this.shutdown()
+    this.active.clear()
+  }
+}

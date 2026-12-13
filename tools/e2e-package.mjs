@@ -1,0 +1,12 @@
+import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { resolve } from 'node:path'
+const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
+const exe = resolve('release', 'Tandem-' + version + '-win32-x64', 'Tandem.exe')
+for (const script of ['e2e-workbench', 'e2e', 'e2e-design', 'e2e-repo']) {
+  console.log('Testing', script)
+  execFileSync(process.execPath, [resolve('tools', script + '.mjs'), exe], {
+    windowsHide: true,
+    stdio: 'inherit',
+  })
+}

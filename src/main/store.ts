@@ -1,0 +1,233 @@
+import { mkdirSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import type {
+  Workflow,
+  Summary,
+  RunInfo,
+  Run,
+  Trace,
+  Settings,
+  Blueprint,
+  TemplateInfo,
+} from '../shared/types.ts'
+import { builtin, defaultId, parseTemplate, templateInfo } from '../shared/templates.ts'
+import { defaults, settingsSchema } from '../shared/types.ts'
+import { notice, summary } from '../shared/workflow.ts'
+
+const interrupted = '上次退出时仍在运行，实际结果未知。请先核对工作区再重试。'
+const decode = <T>(s: unknown): T => JSON.parse(String(s))
+export class Store {
+  private db: DatabaseSync
+  constructor(path: string) {
+    this.db = new DatabaseSync(path)
+    // Back up a legacy WAL together with its database before changing the summary format.
+    const version = Number(this.db.prepare('PRAGMA user_version').get()?.user_version || 0)
+    if (version > 2) throw Error('本机数据来自更新版本的 Tandem，请使用新版打开。')
+    if (
+      path !== ':memory:' &&
+      this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='flows'").get() &&
+      version < 2
+    ) {
+      const backups = join(dirname(path), 'backups')
+      mkdirSync(backups, { recursive: true })
+      this.db.prepare('VACUUM INTO ?').run(join(backups, 'studio-before-1.2-' + Date.now() + '.sqlite'))
+    }
+    this.db.exec(`
+      PRAGMA journal_mode=WAL;
+      PRAGMA busy_timeout=4000;
+      PRAGMA foreign_keys=ON;
+      CREATE TABLE IF NOT EXISTS configs (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS templates (id TEXT PRIMARY KEY, updated INTEGER, summary TEXT, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS flows (id TEXT PRIMARY KEY, updated INTEGER, summary TEXT, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, flow TEXT REFERENCES flows(id) ON DELETE CASCADE,
+       started INTEGER, data TEXT NOT NULL, prompt TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS traces (num INTEGER PRIMARY KEY, run TEXT REFERENCES runs(id) ON DELETE CASCADE, data TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS run_lookup ON runs(flow,started);
+      CREATE INDEX IF NOT EXISTS trace_lookup ON traces(run,num);
+    `)
+    if (version < 2)
+      this.atomic(() => {
+        const stmt = this.db.prepare('UPDATE flows SET summary=? WHERE id=?')
+        for (const row of this.db.prepare('SELECT id,data FROM flows').iterate()) {
+          stmt.run(JSON.stringify(summary(decode<Workflow>(row.data))), String(row.id))
+        }
+        this.db.exec('PRAGMA user_version=2')
+      })
+    for (const info of this.list()) {
+      const w = this.get(info.id)
+      if (!w.writeAllowed && !w.auto && !info.running) continue
+      w.writeAllowed = false
+      w.auto = false
+      this.atomic(() => {
+        for (const n of w.steps)
+          if (n.status === 'running') {
+            if (n.runId) {
+              const run = this.meta(n.runId)
+              run.status = 'cancelled'
+              run.end = Date.now()
+              run.error = interrupted
+              this.setRun(run)
+              this.append(run.id, { kind: 'warning', title: interrupted, at: Date.now() })
+            }
+            n.status = 'cancelled'
+            n.runId = undefined
+            n.lastError = interrupted
+            notice(n, interrupted)
+          }
+        for (const q of w.exchanges ?? [])
+          if (q.status === 'running') {
+            q.status = 'cancelled'
+            q.error = interrupted
+            const run = this.meta(q.id)
+            this.setRun({ ...run, end: Date.now(), error: interrupted, status: 'cancelled' })
+            this.append(q.id, { kind: 'warning', title: interrupted, at: Date.now() })
+          }
+        this.save(w)
+      })
+    }
+  }
+  close() {
+    this.db.close()
+  }
+  private atomic(fn: () => void) {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      fn()
+      this.db.exec('COMMIT')
+    } catch (e) {
+      this.db.exec('ROLLBACK')
+      throw e
+    }
+  }
+  private option(key: string) {
+    return this.db.prepare('SELECT data FROM configs WHERE id=?').get(key)?.data as string | undefined
+  }
+  private setOption(key: string, data: string) {
+    this.db.prepare('INSERT OR REPLACE INTO configs (id,data) VALUES (?,?)').run(key, data)
+  }
+  get settings(): Settings {
+    const raw = this.option('settings')
+    return raw ? settingsSchema.parse(JSON.parse(raw)) : structuredClone(defaults)
+  }
+  set settings(s: Settings) {
+    this.setOption('settings', JSON.stringify(s))
+  }
+  get last() {
+    return this.option('last')
+  }
+  set last(id: string | undefined) {
+    this.setOption('last', id || '')
+  }
+  get defaultTemplate() {
+    return this.option('template') || defaultId
+  }
+  set defaultTemplate(id: string) {
+    this.template(id)
+    this.setOption('template', id)
+  }
+  templates(): TemplateInfo[] {
+    return this.db
+      .prepare('SELECT summary FROM templates ORDER BY updated DESC,rowid DESC')
+      .all()
+      .map(r => decode<TemplateInfo>(r.summary))
+  }
+  template(id: string): Blueprint {
+    const fixed = builtin(id)
+    if (fixed) return fixed
+    const row = this.db.prepare('SELECT data FROM templates WHERE id=?').get(id)
+    if (!row) throw Error('模板不存在，请重新选择')
+    return parseTemplate(decode(row.data))
+  }
+  saveTemplate(raw: Blueprint, replace?: string) {
+    if (replace) {
+      if (builtin(replace)) throw Error('内置模板不可覆盖，请另存一份')
+      this.template(replace)
+    }
+    const data = parseTemplate(raw)
+    const id = replace || crypto.randomUUID()
+    const updated = Date.now()
+    this.db
+      .prepare('INSERT OR REPLACE INTO templates (id,updated,summary,data) VALUES (?,?,?,?)')
+      .run(id, updated, JSON.stringify(templateInfo(id, data, updated)), JSON.stringify(data))
+    return id
+  }
+  deleteTemplate(id: string) {
+    if (builtin(id)) throw Error('内置模板不可移除')
+    this.atomic(() => {
+      if (this.defaultTemplate === id) this.defaultTemplate = defaultId
+      this.db.prepare('DELETE FROM templates WHERE id=?').run(id)
+    })
+  }
+  list(): Summary[] {
+    return this.db
+      .prepare('SELECT summary FROM flows ORDER BY updated DESC')
+      .all()
+      .map(r => decode<Summary>(r.summary))
+  }
+  get(id: string): Workflow {
+    const raw = this.db.prepare('SELECT data FROM flows WHERE id=?').get(id)
+    if (!raw) throw Error('工作流不存在')
+    return decode(raw.data)
+  }
+  save(w: Workflow) {
+    this.db
+      .prepare(
+        'INSERT INTO flows (id,updated,summary,data) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET updated=excluded.updated, summary=excluded.summary, data=excluded.data',
+      )
+      .run(w.id, w.updated, JSON.stringify(summary(w)), JSON.stringify(w))
+  }
+  delete(id: string) {
+    if (summary(this.get(id)).running) throw Error('请先停止这个流程的运行任务')
+    this.db.prepare('DELETE FROM flows WHERE id=?').run(id)
+  }
+  transfer(source: Workflow, destination: Workflow) {
+    this.atomic(() => {
+      this.save(source)
+      if (source.id !== destination.id) this.save(destination)
+    })
+  }
+  start(w: Workflow, r: RunInfo, prompt: string) {
+    this.atomic(() => {
+      this.save(w)
+      this.db
+        .prepare('INSERT INTO runs(id,flow,started,data,prompt) VALUES(?,?,?,?,?)')
+        .run(r.id, r.flow, r.start, JSON.stringify(r), prompt)
+    })
+  }
+  setRun(r: RunInfo) {
+    this.db.prepare('UPDATE runs SET data=? WHERE id=?').run(JSON.stringify(r), r.id)
+  }
+  finish(w: Workflow, r: RunInfo) {
+    this.atomic(() => {
+      this.save(w)
+      this.setRun(r)
+    })
+  }
+  append(id: string, event: Trace) {
+    this.db.prepare('INSERT INTO traces(run,data) VALUES(?,?)').run(id, JSON.stringify(event))
+  }
+  runs(flow: string): RunInfo[] {
+    return this.db
+      .prepare('SELECT data FROM runs WHERE flow=? ORDER BY started DESC,rowid DESC')
+      .all(flow)
+      .map(r => decode<RunInfo>(r.data))
+  }
+  meta(id: string): RunInfo {
+    const raw = this.db.prepare('SELECT data FROM runs WHERE id=?').get(id)
+    if (!raw) throw Error('未找到这次运行')
+    return decode(raw.data)
+  }
+  detail(id: string): Run {
+    const raw = this.db.prepare('SELECT data,prompt FROM runs WHERE id=?').get(id)
+    if (!raw) throw Error('未找到这次运行')
+    return {
+      ...decode<RunInfo>(raw.data),
+      prompt: String(raw.prompt),
+      events: this.db
+        .prepare('SELECT data FROM traces WHERE run=? ORDER BY num')
+        .all(id)
+        .map(r => decode<Trace>(r.data)),
+    }
+  }
+}

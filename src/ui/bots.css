@@ -1,0 +1,436 @@
+.control-room.settings {
+  height: min(825px, 92vh);
+  width: min(954px, 92vw);
+}
+.control-room.settings .split {
+  grid-template-columns: 217px minmax(0, 1fr);
+}
+.control-room.settings .choice-list {
+  padding: 15px 11px;
+}
+.control-room .choice {
+  height: 36px;
+}
+.control-room .choice-list h4 {
+  margin: 18px 9px 7px;
+}
+.control-room .choice-detail h2 {
+  font-size: 17px;
+}
+.control-room .probe-result {
+  word-break: break-word;
+}
+.control-room .probe-result p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.menu-strip,
+.installer-box,
+.library-item {
+  display: flex;
+  gap: 12px;
+}
+.menu-strip > button {
+  border: 1px solid var(--border);
+  padding: 15px 11px;
+  flex-direction: column;
+  align-items: flex-start;
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+.menu-strip > button:hover {
+  border-color: var(--mint);
+  background: var(--side);
+}
+.menu-strip svg {
+  color: var(--accent);
+}
+.menu-strip small {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-weight: 450;
+}
+.installer-box {
+  padding: 12px 15px;
+  border-radius: 10px;
+  background: var(--side);
+  border: 1px solid var(--divider);
+  flex-direction: column;
+  gap: 9px;
+}
+.installer-box .row {
+  flex-wrap: wrap;
+}
+.text-action {
+  font-size: 12px;
+  color: var(--accent);
+  padding: 3px 5px;
+}
+.library-item {
+  align-items: center;
+  border-bottom: 1px solid var(--divider);
+  padding: 13px 0;
+  gap: 8px;
+}
+.library-item > .grow,
+.library-item .row {
+  min-width: 0;
+}
+.library-item p {
+  color: var(--muted);
+  font-size: 12px;
+}
+.library-item strong {
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+.library-item > .glyph {
+  margin-right: 6px;
+  width: 33px;
+  height: 33px;
+}
+.library-meta {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 3px;
+  color: var(--secondary);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.library-meta span {
+  color: var(--violet);
+  background: var(--violet-bg);
+  padding-inline: 5px;
+  border-radius: 4px;
+}
+.binding {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.binding.compact {
+  gap: 9px;
+}
+.binding .field-grid {
+  align-items: end;
+}
+.binding .field,
+.binding label {
+  min-width: 0;
+}
+.bot-note {
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--secondary);
+  border-radius: 8px;
+  padding: 11px;
+  background: var(--side);
+  line-height: 1.65;
+  max-height: 115px;
+  overflow: auto;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+.bot-note svg {
+  color: var(--violet);
+  margin-top: 3px;
+}
+.model-control {
+  position: relative;
+  gap: 2px;
+  min-width: 0;
+}
+.model-control input:not([type='checkbox']) {
+  padding-right: 27px;
+}
+.model-control input::-webkit-calendar-picker-indicator {
+  display: none !important;
+}
+.model-menu {
+  width: 24px;
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  margin-left: -30px;
+}
+.model-menu select {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  opacity: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.model-menu:focus-within {
+  outline: 2px solid var(--mint);
+}
+.model-control > .icbtn {
+  margin-left: 5px;
+}
+.locked-model {
+  border-radius: 7px;
+  background: var(--subtle);
+  padding: 9px;
+  color: var(--muted);
+}
+.roles-body .role-line {
+  grid-template-columns: 86px minmax(92px, 1.1fr) minmax(86px, 1fr) minmax(74px, 1fr);
+  gap: 6px;
+}
+.roles-body .role-line .select select {
+  font-size: 11.5px;
+  padding-right: 20px;
+}
+.roles-body .role-line > span:first-child {
+  white-space: normal;
+}
+.direct-shell {
+  background: var(--surface);
+}
+.chat-head {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  padding: 0 23px;
+  height: 50px;
+  border-bottom: 1px solid var(--divider);
+  flex: none;
+  color: var(--secondary);
+}
+.chat-head b {
+  font-size: 13px;
+  max-width: 55%;
+}
+.chat-head input:not([type='checkbox']) {
+  padding: 4px 9px;
+  width: min(70%, 440px);
+}
+.direct-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding-inline: 24px;
+  scrollbar-gutter: stable both-edges;
+}
+.direct-scroll.fresh {
+  display: flex;
+  align-items: flex-end;
+  min-height: 95px;
+}
+.direct-content,
+.direct-foot {
+  width: min(100%, 790px);
+  margin: 0 auto;
+}
+.direct-scroll:not(.fresh) .direct-content {
+  padding: 26px 0 18px;
+}
+.direct-main {
+  overflow: auto;
+}
+.direct-foot {
+  padding: 10px 24px 19px;
+  text-align: center;
+  flex: none;
+}
+.direct-foot.fresh {
+  padding-bottom: clamp(25px, 12vh, 150px);
+}
+.direct-foot > small,
+.direct-foot > .text-action {
+  display: inline-block;
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.direct-foot > .text-action {
+  color: var(--accent);
+}
+.direct-options {
+  padding: 15px 17px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border);
+  background: var(--side);
+  border-radius: 13px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  max-height: 45vh;
+  overflow: auto;
+}
+.direct-options .field,
+.direct-options label:not(.check-item) {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-weight: 550;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.direct-options .field b {
+  font-size: 12px;
+}
+.direct-options .field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.direct-options .field-grid input,
+.direct-options select {
+  font-weight: 450;
+  font-size: 13px;
+  color: var(--ink);
+}
+.direct-options .choose-root small,
+.direct-options .choose-root span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.direct-options .choose-root label {
+  white-space: nowrap;
+  font-size: 12px;
+}
+.direct-options .binding .hint {
+  display: none;
+}
+.direct-input {
+  padding: 11px 14px;
+  border-radius: 15px;
+  border: 1px solid var(--strong);
+  box-shadow: var(--shadow);
+  background: var(--surface);
+  text-align: left;
+}
+.direct-input textarea {
+  resize: none;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  min-height: 67px;
+  padding: 4px;
+  line-height: 1.7;
+  font-size: 14px;
+}
+.direct-input textarea:focus {
+  border: 0;
+  box-shadow: none;
+}
+.direct-input .agent-toggle {
+  padding: 6px 8px;
+  min-width: 0;
+  max-width: 56%;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.direct-input .agent-toggle:hover {
+  background: var(--hover);
+}
+.direct-input small {
+  color: var(--muted);
+  font-size: 12px;
+  max-width: 33%;
+}
+.chat-intro {
+  text-align: center;
+  padding: 16px 0 15px;
+}
+.chat-intro .glyph {
+  margin-bottom: 12px;
+  width: 45px;
+  height: 45px;
+  border-radius: 14px;
+}
+.chat-intro h1 {
+  font-size: 24px;
+  margin-bottom: 6px;
+}
+.direct-msg {
+  margin: 0 0 26px;
+  user-select: text;
+}
+.direct-msg header {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.direct-msg.human {
+  display: flex;
+  align-items: flex-end;
+  flex-direction: column;
+}
+.direct-msg header small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.direct-msg header button {
+  opacity: 0;
+}
+.direct-msg:hover header button,
+.direct-msg header button:focus {
+  opacity: 1;
+}
+.direct-msg .markdown,
+.chat-live .markdown {
+  font-size: 14px;
+  line-height: 1.85;
+  margin-top: 7px;
+}
+.chat-question {
+  background: var(--accent-bg);
+  padding: 10px 15px;
+  font-size: 14px;
+  line-height: 1.75;
+  border-radius: 13px 3px 13px 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 90%;
+  margin-top: 3px;
+}
+.chat-live button {
+  color: var(--accent);
+  font-size: 12px;
+  max-width: 100%;
+}
+.direct-events {
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--border);
+  width: min(39%, 450px);
+  min-width: 320px;
+}
+.direct-events .chat-head {
+  padding: 0 15px;
+}
+.direct-scroll .warning-block {
+  word-break: break-word;
+}
+@media (max-height: 760px) {
+  .direct-foot.fresh {
+    padding-bottom: 14px;
+  }
+  .chat-intro {
+    padding: 10px 0 5px;
+  }
+  .chat-intro .glyph {
+    display: none;
+  }
+  .chat-intro h1 {
+    font-size: 21px;
+  }
+  .direct-options .field-grid input,
+  .direct-options select {
+    padding-block: 5px;
+  }
+  .direct-input textarea {
+    min-height: 50px;
+  }
+}
