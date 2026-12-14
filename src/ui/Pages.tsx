@@ -35,8 +35,10 @@ import {
   useStudio,
 } from './ui'
 import { Delivery } from './Delivery'
+import { DocumentLedger } from './Documents'
 import { Toolbar } from './Canvas'
 import { runStates } from './Trace'
+import { sourceTitle } from './Intake'
 
 export function PageContent() {
   const { flow: w, page, open, exportDoc, select, selected, panel, act, confirm, runs, runId } = useStudio()
@@ -64,7 +66,7 @@ export function PageContent() {
   const docsList = w.materials.filter(
     m =>
       (scope === 'all' || scope === (m.phase === undefined ? 'global' : String(m.phase))) &&
-      matches(m.name, m.content),
+      matches(m.name, m.content, m.url),
   )
   const logsList = runs.filter(r => matches(r.title, names[r.agent], r.node, r.error, runStates[r.status]))
   const label = docs ? '需求资料' : logs ? '运行记录' : '产出物'
@@ -122,6 +124,11 @@ export function PageContent() {
               </Button>
             </div>
             <p>{w.goal || '尚未填写需求目标。可在流程设置中补充。'}</p>
+            {w.repositories?.map(root => (
+              <p key={root} className="path">
+                附加研读 · {root}
+              </p>
+            ))}
             {!w.demo && (
               <button onClick={() => api({ cmd: 'open', what: 'project', flow: w.id })}>
                 <FolderOpen size={14} />
@@ -130,6 +137,7 @@ export function PageContent() {
             )}
           </div>
         )}
+        {!docs && !logs && scope === 'all' && !query && <DocumentLedger />}
         <div className="list-head">
           <b className="grow">
             {docs ? '已导入' : logs ? '全部运行' : '节点产出'} · {count}
@@ -167,6 +175,7 @@ export function PageContent() {
                   <small className="ellipsis">
                     {m.phase === undefined ? '全局' : phases[m.phase]} ·{' '}
                     {m.from ? '来自 ' + m.from.flowName + ' · ' : ''}
+                    {m.url && sourceTitle(m) + ' · '}
                     {chars(m.content)} · {when(m.at)}
                   </small>
                 </span>

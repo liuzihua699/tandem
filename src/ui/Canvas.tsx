@@ -16,6 +16,7 @@ import {
 } from '@xyflow/react'
 import type { Node, Edge, NodeProps, Connection, OnNodeDrag, XYPosition, EdgeProps } from '@xyflow/react'
 import { elk } from './layout'
+import { fanLayout, smallCard } from './fan-layout'
 import { TaskStrip, TaskMap } from './TaskMap'
 import {
   GitFork,
@@ -41,7 +42,17 @@ import {
   Workflow,
 } from 'lucide-react'
 import type { Phase, Step } from '../shared/types'
-import { node, blockers, isWrite, ready, isManual, stagesOf, taskPhaseOf } from '../shared/workflow'
+import {
+  node,
+  blockers,
+  isWrite,
+  ready,
+  isManual,
+  stagesOf,
+  taskPhaseOf,
+  repoName,
+  workspaceOf,
+} from '../shared/workflow'
 import { cn, STEP, Button, Empty, IconButton, Glyph, StateTag, Owner, useStudio, nextStep } from './ui'
 
 const W = 250,
@@ -53,6 +64,7 @@ type Datum = {
   next?: Phase
   active?: boolean
   compact?: boolean
+  small?: boolean
   overview?: boolean
   heading?: Phase
   future?: boolean
@@ -104,6 +116,7 @@ function Card({ data }: NodeProps<GraphNode>) {
         <ArrowRight size={16} />
       </button>
     )
+  const repo = s.kind === 'repository' ? workspaceOf(w, s) : ''
   const ticket = w.tickets.find(t => t.id === s.ticket)
   const blocked = blockers(w, s).length
   const count = s.messages.filter(m => m.role === 'ai').length
@@ -112,6 +125,7 @@ function Card({ data }: NodeProps<GraphNode>) {
       className={cn(
         'flow-card',
         data.compact && 'compact-card',
+        data.small && 'small-card',
         data.overview && 'overview-card',
         data.active && 'picked',
         s.status === 'running' && 'running',
@@ -125,14 +139,21 @@ function Card({ data }: NodeProps<GraphNode>) {
         <div className="grow">
           <h3 className="ellipsis" title={ticket ? ticket.title + ' · ' + s.title : s.title}>
             {data.overview && ticket ? ticket.id + ' · ' : ''}
-            {s.title}
+            {repo && /^代码仓库 \d+ · /.test(s.title) ? s.title.split(' · ')[0] : s.title}
           </h3>
-          <div className="flow-meta ellipsis" title={ticket?.title || s.prompt || STEP[s.kind].role}>
-            {ticket
-              ? ticket.id + ' · ' + ticket.title
-              : s.kind === 'custom' && s.prompt
-                ? s.prompt
-                : STEP[s.kind].role}
+          <div
+            className="flow-meta ellipsis"
+            title={repo || s.document?.brief || ticket?.title || s.prompt || STEP[s.kind].role}
+          >
+            {repo
+              ? repoName(repo)
+              : s.document
+                ? s.document.brief || '独立起草与确认'
+                : ticket
+                  ? ticket.id + ' · ' + ticket.title
+                  : s.kind === 'custom' && s.prompt
+                    ? s.prompt
+                    : STEP[s.kind].role}
           </div>
         </div>
         {!s.merge && !data.compact && !data.overview && (
@@ -199,7 +220,25 @@ function Bridge({
   const path = `M ${sx} ${sy} V ${sy + h - r} q 0 ${r} ${r} ${r} H ${mid - r} q ${r} 0 ${r} -${r} V ${ty - h + r} q 0 -${r} ${r} -${r} H ${tx - r} q ${r} 0 ${r} ${r} V ${ty}`
   return <BaseEdge id={id} path={path} style={style} markerEnd={markerEnd} />
 }
-const edgeTypes = { bridge: Bridge }
+// Route long links around the outside of the cards so additional rows stay legible.
+function Gutter({
+  id,
+  sourceX: sx,
+  sourceY: sy,
+  targetX: tx,
+  targetY: ty,
+  data,
+  style,
+  markerEnd,
+}: EdgeProps) {
+  const via = Number(data?.via)
+  const side = via < sx ? -1 : 1
+  const bend = 6
+  const d = side * bend
+  const path = `M ${sx} ${sy} v 10 q 0 6 ${d} 6 H ${via - d} q ${d} 0 ${d} 6 V ${ty - 22} q 0 6 ${-d} 6 H ${tx + d} q ${-d} 0 ${-d} 6 V ${ty}`
+  return <BaseEdge id={id} path={path} style={style} markerEnd={markerEnd} />
+}
+const edgeTypes = { bridge: Bridge, gutter: Gutter }
 const laneOf = (n: GraphNode) => n.data.step?.phase ?? (n.data.future ? n.data.lane : n.data.heading)
 async function overviewLayout(graph: GraphNode[], edges: Edge[], phases: readonly string[]) {
   const lanes = await Promise.all(
@@ -398,8 +437,17 @@ function Board() {
   const filtered = w.steps.filter(s => phase === 'all' || s.phase === phase)
   const compact = phase === tasks && filtered.some(s => s.ticket)
   const overview = phase === 'all'
-  const width = overview ? 196 : compact ? 304 : W,
-    height = overview ? 77 : compact ? 71 : H
+  const wrapped = !compact && !overview ? fanLayout(filtered) : undefined
+  const exits = filtered.filter(s => w.steps.some(n => n.phase !== phase && n.deps.includes(s.id)))
+  const fan =
+    wrapped &&
+    exits.every(s => s.id === wrapped.last) &&
+    new Set(w.steps.filter(n => n.phase !== phase && n.deps.includes(wrapped.last)).map(n => n.phase)).size <=
+      1
+      ? wrapped
+      : undefined
+  const width = overview ? 196 : compact ? 304 : fan ? smallCard.width : W,
+    height = overview ? 77 : compact ? 71 : fan ? smallCard.height : H
   const groups = new Set(filtered.map(s => s.id))
   const graph: GraphNode[] = filtered.map(s => ({
     id: s.id,
@@ -407,7 +455,7 @@ function Board() {
     width,
     height,
     position: { x: 0, y: 0 },
-    data: { step: s, compact, overview, active: panel && s.id === selected.id },
+    data: { step: s, compact, overview, small: !!fan, active: panel && s.id === selected.id },
     ariaLabel: s.title,
     draggable: true,
   }))
@@ -502,6 +550,16 @@ function Board() {
       const end = filtered.filter(s => downstream.some(n => n.phase === nextStage && n.deps.includes(s.id)))
       for (const src of end) addEdge(src.id, portalId, true)
     }
+  if (fan) {
+    for (const edge of edges) {
+      const direct = edge.source === fan.head && edge.target === fan.sink
+      const route = direct ? { via: -32 } : fan.routes[edge.id]
+      if (!route) continue
+      edge.type = 'gutter'
+      edge.data = { ...edge.data, ...route }
+    }
+    for (const n of graph) if (n.id.startsWith('phase-portal:')) fan.points[n.id] = fan.portal
+  }
   const signature = JSON.stringify([
     phase,
     graph.map(n => [n.id, laneOf(n), n.width]),
@@ -511,12 +569,12 @@ function Board() {
   const fit = useCallback(
     (smooth = true) =>
       void fitView({
-        padding: { top: '30px', bottom: '75px', x: '28px' },
+        padding: { top: '30px', bottom: '75px', x: fan ? '40px' : '28px' },
         maxZoom: 1.12,
         minZoom: 0.1,
         duration: smooth ? 240 : 0,
       }),
-    [fitView],
+    [fitView, !!fan],
   )
   useEffect(() => {
     let cancel = false
@@ -524,7 +582,12 @@ function Board() {
     setManual({})
     failed(false)
     if (!graph.length) return
-    ;(overview ? overviewLayout(graph, edges, phases) : place(graph, edges))
+    ;(fan
+      ? Promise.resolve(fan.points)
+      : overview
+        ? overviewLayout(graph, edges, phases)
+        : place(graph, edges)
+    )
       .then(p => {
         if (!cancel) setMapping(p)
       })

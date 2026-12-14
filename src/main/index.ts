@@ -10,7 +10,8 @@ import { agents, requestSchema } from '../shared/types.ts'
 import type { Skill, Request } from '../shared/types.ts'
 import { node } from '../shared/workflow.ts'
 import { compose, defaultsFor } from '../shared/prompts.ts'
-import { exportFile, loadDocuments, supported } from './materials.ts'
+import { exportFile, loadDocuments, supported, documentBundle } from './materials.ts'
+import { readWebDocument } from './web-material.ts'
 import { preview } from './changes.ts'
 import { install, installing, configureAgent, discoverModels } from './agents/install.ts'
 import { catalog } from '../shared/catalog.ts'
@@ -18,6 +19,31 @@ import { catalog } from '../shared/catalog.ts'
 app.setName('Tandem')
 app.setAppUserModelId('dev.tandem.studio')
 const testPath = process.env.TANDEM_DATA_DIR
+const hidden = process.env.TANDEM_TEST_HIDDEN === '1'
+if (hidden) {
+  if (
+    !testPath ||
+    !isAbsolute(testPath) ||
+    resolve(testPath).toLowerCase() === resolve(app.getPath('appData'), 'TandemStudio').toLowerCase()
+  )
+    app.exit(2)
+  process.on('uncaughtException', e => {
+    console.error(e)
+    app.exit(1)
+  })
+  // A failed headless test must never fall back to a desktop dialog or activate the real window.
+  const blocked = () => {
+    throw Error('隐藏测试禁止打开系统窗口，请显式提供模拟文件选择器')
+  }
+  Object.assign(dialog, {
+    showMessageBox: blocked,
+    showMessageBoxSync: blocked,
+    showSaveDialog: blocked,
+    showOpenDialog: blocked,
+    showErrorBox: blocked,
+  })
+  Object.assign(shell, { openExternal: blocked, openPath: blocked })
+}
 const data = testPath && isAbsolute(testPath) ? testPath : join(app.getPath('appData'), 'TandemStudio')
 mkdirSync(data, { recursive: true })
 app.setPath('userData', data)
@@ -29,7 +55,44 @@ let db: Store
 let engine: Engine
 let quitting = false
 async function handle(req: Request): Promise<unknown> {
+  if (
+    hidden &&
+    (req.cmd === 'configureAgent' ||
+      (req.cmd === 'sandbox' && req.op === 'configure') ||
+      (req.cmd === 'window' && req.op !== 'maximized'))
+  )
+    throw Error('隐藏测试不打开窗口')
   switch (req.cmd) {
+    case 'readUrl':
+      return readWebDocument(req.url)
+    case 'installSandbox':
+      return engine.sandboxes.provision(req.value)
+    case 'sandbox': {
+      const box = db.settings.sandboxes.find(b => b.id === req.id)
+      if (!box) throw Error('沙箱不存在，请先保存设置')
+      const { dir, env, config } = engine.sandboxes.open(box)
+      if (req.op === 'folder') {
+        const error = await shell.openPath(dir)
+        if (error) throw Error(error)
+        return
+      }
+      if (req.op === 'configure') return configureAgent(box.agent, config, env.HOME!, false, env)
+      if (req.op === 'models') return discoverModels(box.agent, config, env)
+      return (await engine.sandboxes.check(box)).probe
+    }
+    case 'exportDocuments': {
+      const w = db.get(req.flow)
+      const bytes = documentBundle(w)
+      const target = await dialog.showSaveDialog(win, {
+        title: '导出签署文档',
+        defaultPath: w.name.replace(/[\\/:*?"<>|]/g, '_') + ' · 需求文档.zip',
+        filters: [{ name: 'ZIP', extensions: ['zip'] }],
+      })
+      if (target.canceled || !target.filePath) return null
+      if (!/\.zip$/i.test(target.filePath)) throw Error('请使用 .zip 扩展名')
+      await writeFile(target.filePath, bytes)
+      return target.filePath
+    }
     case 'boot':
       return engine.snapshot(req.flow, !req.background)
     case 'newChat':
@@ -117,7 +180,7 @@ async function handle(req: Request): Promise<unknown> {
     case 'prompt': {
       const flow = db.get(req.flow),
         s = node(flow, req.id)
-      return compose(flow, s, req.text.trim() || defaultsFor[s.kind], skill)
+      return compose(flow, s, req.text.trim() || defaultsFor[s.kind], skill, db.settings)
     }
     case 'skill':
       return skill(req.skill)
@@ -221,6 +284,8 @@ function create() {
     minWidth: Math.min(1040, display.width),
     minHeight: Math.min(655, display.height),
     show: false,
+    skipTaskbar: hidden,
+    focusable: !hidden,
     title: 'Tandem · 同频',
     backgroundColor: '#f7f8fa',
     frame: false,
@@ -240,6 +305,7 @@ function create() {
   win.webContents.on('will-navigate', e => e.preventDefault())
   win.webContents.on('will-attach-webview', e => e.preventDefault())
   win.on('close', e => {
+    if (hidden) return
     if (installing()) {
       e.preventDefault()
       dialog.showMessageBoxSync(win, { type: 'info', message: 'Agent 正在安装，请在结束后关闭。' })
@@ -276,16 +342,17 @@ function create() {
     } catch {}
   })
   win.once('ready-to-show', () => {
+    if (hidden) return
     if (initial.maximized) win.maximize()
-    if (process.env.TANDEM_TEST_HIDDEN !== '1') win.show()
+    win.show()
   })
   void win.loadFile(page)
 }
 
-if (!app.requestSingleInstanceLock()) app.quit()
+if (!hidden && !app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', () => {
-    if (win && !win.isDestroyed()) {
+    if (!hidden && win && !win.isDestroyed()) {
       if (win.isMinimized()) win.restore()
       win.show()
       win.focus()
@@ -328,10 +395,11 @@ else {
         }
       })
       create()
-      void Promise.all(agents.map(a => engine.inspect(a)))
+      if (!hidden) void Promise.all(agents.map(a => engine.inspect(a)))
     })
     .catch(e => {
-      dialog.showErrorBox('Tandem 无法启动', String(e))
+      if (hidden) console.error(e)
+      else dialog.showErrorBox('Tandem 无法启动', String(e))
       app.quit()
     })
   app.on('window-all-closed', () => app.quit())

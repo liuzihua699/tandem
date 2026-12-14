@@ -20,6 +20,7 @@ import './dialogs.css'
 import './design.css'
 import './workspace.css'
 import './bots.css'
+import './intake.css'
 
 function App() {
   const [snap, setSnap] = useState<Snapshot>()
@@ -354,7 +355,7 @@ function App() {
 }
 function startTab(kind: string, status: string): Tab {
   return ['manual', 'meeting', 'sign', 'accept'].includes(kind) ||
-    (['plan', 'spec'].includes(kind) && ['waiting', 'done'].includes(status))
+    (['plan', 'spec', 'document'].includes(kind) && ['waiting', 'done'].includes(status))
     ? 'output'
     : 'chat'
 }

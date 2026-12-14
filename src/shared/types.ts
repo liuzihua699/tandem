@@ -31,7 +31,7 @@ export const skills = [
   'ask-matt',
 ] as const
 export type Skill = (typeof skills)[number]
-export const phases = ['需求对齐', '规格与计划', '开发任务', '交付验收'] as const
+export const phases = ['需求对齐', '需求拆分', '开发任务', '交付验收'] as const
 export type Phase = number
 export const maxStages = 24
 export const phaseSchema = z
@@ -56,10 +56,14 @@ const point = z.object({
   y: z.number().finite().min(-100000).max(100000),
 })
 export const agentSchema = z.enum(agents)
+const sandboxId = z.uuid()
+const sandbox = sandboxId.optional()
 const binding = {
   agent: agentSchema.optional(),
   model: model.optional(),
   profile: label.optional(),
+  profileId: id.optional(),
+  sandbox,
 }
 export const botSchema = z.strictObject({
   id,
@@ -70,10 +74,10 @@ export const botSchema = z.strictObject({
   skill: z.enum(skills).optional(),
 })
 export type Bot = z.infer<typeof botSchema>
-export const profileSchema = z.strictObject({ id, name: label, agent: agentSchema, model })
+export const profileSchema = z.strictObject({ id, name: label, agent: agentSchema, model, sandbox })
 
 export type Profile = z.infer<typeof profileSchema>
-const chooser = { bot: botSchema.optional(), agent: agentSchema.optional(), model: model.optional() }
+const chooser = { bot: botSchema.optional(), agent: agentSchema.optional(), model: model.optional(), sandbox }
 export const chatInputSchema = z.object({
   ...chooser,
   agent: agentSchema,
@@ -99,8 +103,79 @@ const byAgent = Object.fromEntries(agents.map(a => [a, configSchema.default(fres
 const uniqueNames = (rows: { id: string; name: string }[]) =>
   new Set(rows.map(v => v.id)).size === rows.length &&
   new Set(rows.map(v => v.name.toLowerCase())).size === rows.length
+export const webUrl = z
+  .string()
+  .trim()
+  .max(4096)
+  .refine(v => {
+    try {
+      const u = new URL(v)
+      return (
+        /^https?:\/\//i.test(v) &&
+        /^https?:$/.test(u.protocol) &&
+        !!u.hostname &&
+        !u.username &&
+        !u.password &&
+        !/[\0\r\n\\]/.test(v)
+      )
+    } catch {
+      return false
+    }
+  }, '请输入完整的 HTTP 或 HTTPS 地址，链接中不能带用户名或密码')
+const serverSchema = z.strictObject({
+  name: z
+    .string()
+    .trim()
+    .regex(/^[a-zA-Z0-9_-]{1,48}$/),
+  url: webUrl.refine(v => {
+    if (!URL.canParse(v)) return false
+    const u = new URL(v)
+    return (
+      !u.hash &&
+      !u.search &&
+      (u.protocol === 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname))
+    )
+  }, 'MCP 请使用 HTTPS 或本机回环地址，禁止参数和令牌'),
+})
+export const localSkillSchema = z.strictObject({
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(90)
+    .regex(/^[^\r\n\0]+$/),
+  content: z
+    .string()
+    .trim()
+    .min(1)
+    .max(16000)
+    .refine(text => !text.includes('\0')),
+})
+export type LocalSkill = z.infer<typeof localSkillSchema>
+export const sandboxSchema = z
+  .strictObject({
+    id: sandboxId,
+    name: label,
+    agent: agentSchema,
+    localSkills: z
+      .array(localSkillSchema)
+      .max(8)
+      .refine(v => new Set(v.map(s => s.name.toLowerCase())).size === v.length)
+      .optional(),
+    skills: z
+      .array(z.enum(skills))
+      .max(skills.length)
+      .refine(v => new Set(v).size === v.length),
+    servers: z
+      .array(serverSchema)
+      .max(12)
+      .refine(v => new Set(v.map(s => s.name.toLowerCase())).size === v.length),
+  })
+  .refine(v => v.agent === 'codex' || !v.servers.length, '内置 MCP 管理仅支持 Codex')
+export type Sandbox = z.infer<typeof sandboxSchema>
 export const settingsSchema = z.object({
   agents: z.object(byAgent),
+  sandboxes: z.array(sandboxSchema).max(32).refine(uniqueNames, '沙箱名称不能重复').default([]),
   profiles: z.array(profileSchema).max(100).refine(uniqueNames, '执行器名称不能重复').default([]),
   bots: z.array(botSchema).max(150).refine(uniqueNames, 'Bot 名称不能重复').default([]),
   defaultAgent: agentSchema,
@@ -110,6 +185,7 @@ export const settingsSchema = z.object({
 })
 export type Settings = z.infer<typeof settingsSchema>
 export const defaults: Settings = {
+  sandboxes: [],
   profiles: [],
   bots: [],
   agents: Object.fromEntries(
@@ -130,14 +206,28 @@ export type Probe = {
   distro?: string
   dshPermissionFlags?: boolean
 }
-export const inputSchema = z.object({ name: label, goal: text, root: path.min(1), agent: agentSchema })
-export type ProjectInput = z.infer<typeof inputSchema>
+const repositories = z.array(path.min(1)).max(15).optional()
+export const inputSchema = z.object({ name: label, goal: text, root: path.min(1), repositories })
+// Only the 1.x reader and old test fixtures may still supply the former flow-level default.
+export type ProjectInput = z.infer<typeof inputSchema> & { agent?: Agent }
+export const documentSchema = z.strictObject({
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(54)
+    .regex(/^[^\r\n\0]+$/),
+  brief: z.string().trim().max(2400),
+})
+const documents = z.array(documentSchema).max(15)
+export type DocumentSpec = z.infer<typeof documentSchema>
 export const ticketSchema = z.object({
   id: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,18}$/, '任务编号必须以字母开头'),
   title: label,
   brief: z.string().trim().min(1).max(6400),
   criteria: z.array(z.string().trim().min(1).max(1200)).min(1).max(20),
   after: z.array(id).max(32).default([]),
+  sandbox,
   bot: botSchema.optional(),
   agent: agentSchema.optional(),
   model: model.optional(),
@@ -151,10 +241,12 @@ export const kinds = [
   'custom',
   'manual',
   'read',
+  'repository',
   'meeting',
   'ask',
   'challenge',
   'spec',
+  'document',
   'sign',
   'plan',
   'test',
@@ -179,7 +271,7 @@ export const roleNames: Record<Role, string> = {
 }
 const rolesSchema = z.partialRecord(
   z.enum(roles),
-  z.strictObject({ agent: agentSchema, model: model.optional(), bot: botSchema.optional() }),
+  z.strictObject({ agent: agentSchema, model: model.optional(), bot: botSchema.optional(), sandbox }),
 )
 export type Roles = z.infer<typeof rolesSchema>
 const nodeOptions = {
@@ -206,6 +298,7 @@ export const blueprintSchema = z.strictObject({
         kind: z.enum(kinds),
         phase: phaseSchema,
         deps: z.array(id).max(180),
+        sandbox,
         bot: botSchema.optional(),
         agent: agentSchema.optional(),
         model: model.optional(),
@@ -233,6 +326,9 @@ export type Message = {
 }
 export type Revision = { id: string; content: string; at: number; by: Runner | 'human'; runId?: string }
 export type Step = {
+  sandbox?: string
+  extraRoot?: string
+  document?: DocumentSpec
   bot?: Bot
   roles?: Roles
   id: string
@@ -280,6 +376,8 @@ export type Delivery = {
   at: number
 }
 export type Material = {
+  url?: string
+  sourceType?: 'link' | 'web' | 'paste'
   id: string
   name: string
   content: string
@@ -314,7 +412,14 @@ export type Exchange = {
   at: number
   error?: string
 }
-const materialsSchema = z.array(z.object({ name: label, content: text.min(1) })).max(101)
+const materialFields = {
+  name: label,
+  content: text.min(1),
+  url: webUrl.optional(),
+  sourceType: z.enum(['link', 'web', 'paste']).optional(),
+}
+const materialsSchema = z.array(z.object(materialFields)).max(101)
+export type Source = z.infer<typeof materialsSchema>[number]
 export type Workflow = ProjectInput & {
   chat?: { bound: boolean }
   id: string
@@ -334,6 +439,7 @@ export type Workflow = ProjectInput & {
   requireToolTrace?: boolean
   reworkLimit?: number
   signed?: string
+  signedDocuments?: Record<string, string>
   checks: string[]
   archived: Step[]
   auto: boolean
@@ -366,7 +472,8 @@ export const actionSchema = z.discriminatedUnion('type', [
       .max(maxStages),
     taskPhase: phaseSchema.optional(),
   }),
-  z.object({ type: z.literal('approve'), id, text: text.optional() }),
+  z.object({ type: z.literal('approve'), id, text: text.optional(), documents: documents.optional() }),
+  z.object({ type: z.literal('documents'), documents }),
   z.object({ type: z.literal('save'), id, text }),
   z.object({ type: z.literal('check'), key: z.string().max(2000), value: z.boolean() }),
   z.object({
@@ -380,8 +487,8 @@ export const actionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('refreshSpace'), id }),
   z.object({ type: z.literal('reopen'), id, text: text.optional() }),
   z.object({ type: z.literal('feedback'), id, target: id, text: text.min(1) }),
-  z.object({ type: z.literal('project'), name: label, goal: text, agent: agentSchema }),
-  z.object({ type: z.literal('material'), name: label, content: text.min(1), phase: phaseSchema.optional() }),
+  z.object({ type: z.literal('project'), name: label, goal: text, repositories }),
+  z.object({ type: z.literal('material'), ...materialFields, phase: phaseSchema.optional() }),
   z.object({ type: z.literal('materials'), items: materialsSchema.min(1), phase: phaseSchema.optional() }),
   z.object({ type: z.literal('removeMaterial'), id }),
   z.object({
@@ -392,6 +499,7 @@ export const actionSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('assign'),
     id,
+    sandbox,
     bot: botSchema.optional(),
     agent: agentSchema.optional(),
     model: model.optional(),
@@ -409,6 +517,7 @@ export const actionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('route'), from: id, to: id, pass: passSchema }),
   z.object({
     type: z.literal('add'),
+    sandbox,
     bot: botSchema.optional(),
     ...nodeOptions,
     kind: z.enum(kinds).optional(),
@@ -437,6 +546,7 @@ export type Trace = {
   files?: ChangedFile[]
 }
 export type RunInfo = {
+  sandbox?: string
   bot?: Pick<Bot, 'id' | 'name' | 'role' | 'profile'>
   id: string
   flow: string
@@ -470,6 +580,14 @@ export type Notice =
   | { kind: 'refresh'; flow?: string }
   | { kind: 'trace'; flow: string; node: string; runId: string; event: Trace }
 export const requestSchema = z.discriminatedUnion('cmd', [
+  z.object({ cmd: z.literal('readUrl'), url: webUrl }),
+  z.object({ cmd: z.literal('installSandbox'), value: sandboxSchema }),
+  z.object({
+    cmd: z.literal('sandbox'),
+    id: sandboxId,
+    op: z.enum(['check', 'configure', 'folder', 'models']),
+  }),
+  z.object({ cmd: z.literal('exportDocuments'), flow: id }),
   z.object({ cmd: z.literal('newChat'), data: chatInputSchema }),
   z.object({ cmd: z.literal('renameChat'), flow: id, name: label }),
   z.object({

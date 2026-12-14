@@ -13,7 +13,8 @@ import type {
 } from '../shared/types.ts'
 import { builtin, defaultId, parseTemplate, templateInfo } from '../shared/templates.ts'
 import { defaults, settingsSchema } from '../shared/types.ts'
-import { notice, summary } from '../shared/workflow.ts'
+import { notice, summary, isManual } from '../shared/workflow.ts'
+import { bindNode, resolvedBot } from '../shared/bots.ts'
 
 const interrupted = '上次退出时仍在运行，实际结果未知。请先核对工作区再重试。'
 const decode = <T>(s: unknown): T => JSON.parse(String(s))
@@ -23,15 +24,15 @@ export class Store {
     this.db = new DatabaseSync(path)
     // Back up a legacy WAL together with its database before changing the summary format.
     const version = Number(this.db.prepare('PRAGMA user_version').get()?.user_version || 0)
-    if (version > 2) throw Error('本机数据来自更新版本的 Tandem，请使用新版打开。')
+    if (version > 3) throw Error('本机数据来自更新版本的 Tandem，请使用新版打开。')
     if (
       path !== ':memory:' &&
       this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='flows'").get() &&
-      version < 2
+      version < 3
     ) {
       const backups = join(dirname(path), 'backups')
       mkdirSync(backups, { recursive: true })
-      this.db.prepare('VACUUM INTO ?').run(join(backups, 'studio-before-1.2-' + Date.now() + '.sqlite'))
+      this.db.prepare('VACUUM INTO ?').run(join(backups, 'studio-before-1.3-' + Date.now() + '.sqlite'))
     }
     this.db.exec(`
       PRAGMA journal_mode=WAL;
@@ -46,13 +47,22 @@ export class Store {
       CREATE INDEX IF NOT EXISTS run_lookup ON runs(flow,started);
       CREATE INDEX IF NOT EXISTS trace_lookup ON traces(run,num);
     `)
-    if (version < 2)
+    if (version < 3)
       this.atomic(() => {
-        const stmt = this.db.prepare('UPDATE flows SET summary=? WHERE id=?')
-        for (const row of this.db.prepare('SELECT id,data FROM flows').iterate()) {
-          stmt.run(JSON.stringify(summary(decode<Workflow>(row.data))), String(row.id))
+        const settings = this.settings
+        if (this.option('settings'))
+          this.settings = { ...settings, bots: settings.bots.map(b => resolvedBot(settings, b)) }
+        for (const row of this.db.prepare('SELECT data FROM flows').all()) {
+          const flow = decode<Workflow>(row.data)
+          for (const s of flow.steps) {
+            if (flow.chat || isManual(s)) {
+              if (!s.merge) s.agent = s.bot?.agent ?? s.agent ?? flow.agent ?? settings.defaultAgent
+            } else bindNode(s, settings, s, flow.agent)
+          }
+          delete flow.agent
+          this.save(flow)
         }
-        this.db.exec('PRAGMA user_version=2')
+        this.db.exec('PRAGMA user_version=3')
       })
     for (const info of this.list()) {
       const w = this.get(info.id)

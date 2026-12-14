@@ -1,6 +1,15 @@
 import type { Workflow, Step, RunInfo } from './types.ts'
 import { names } from './types.ts'
-import { checklist, latest, needsVerdict, ownsRun, specItems, stagesOf, linkedSpec } from './workflow.ts'
+import {
+  checklist,
+  latest,
+  needsVerdict,
+  ownsRun,
+  specItems,
+  stagesOf,
+  linkedSpec,
+  documentNodes,
+} from './workflow.ts'
 import { strategyName, waves } from './tickets.ts'
 
 /** Use the actual run for this instance. A replacement task can reuse the same short id. */
@@ -94,6 +103,24 @@ export function report(w: Workflow, runs: RunInfo[]) {
       }),
     ),
   )
+  const docs = documentNodes(w)
+  if (spec && docs.length)
+    sections.push(
+      '## 需求文档版本',
+      table(
+        ['文档', '版本', '状态'],
+        [spec, ...docs].map(n => {
+          const version = latest(n)
+          const locked =
+            signed && !n.stale && version && (n === spec || w.signedDocuments?.[n.id] === version.id)
+          return [
+            n.document?.name || '主 Spec',
+            version ? 'v' + n.revisions.length : '—',
+            locked ? '已签署' : status(n),
+          ]
+        }),
+      ),
+    )
   if (covered.length) {
     sections.push(
       '## Spec 条款追踪',

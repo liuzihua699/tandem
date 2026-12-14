@@ -37,14 +37,21 @@ function npmPath() {
   if (!npm) throw Error('未找到 npm。请先安装 Node.js，重启 Tandem 后重试。')
   return npm
 }
-function run(file: string, args: string[], cwd?: string, verbatim?: boolean, timeout = 30000) {
+function run(
+  file: string,
+  args: string[],
+  cwd?: string,
+  verbatim?: boolean,
+  timeout = 30000,
+  env?: NodeJS.ProcessEnv,
+) {
   return new Promise<string>((resolve, reject) => {
     const child = execFile(
       file,
       args,
       {
         cwd,
-        env: envForChild(),
+        env: env ?? envForChild(),
         windowsHide: true,
         windowsVerbatimArguments: verbatim,
         encoding: 'utf8',
@@ -74,6 +81,7 @@ export async function install(
   agent: Agent,
   host: 'native' | 'wsl',
   distro = '',
+  env?: NodeJS.ProcessEnv,
 ): Promise<Probe> {
   if (!Object.hasOwn(catalog, agent)) throw Error('未知工具')
   if (active.has(agent)) throw Error('此工具正在下载')
@@ -87,7 +95,7 @@ export async function install(
       mkdirSync(dest, { recursive: true })
       const dir = mkdtempSync(join(dest, catalog[agent].version + '-'))
       const cmd = nativeCommand(npm, args)
-      await run(cmd.program, cmd.args, dir, cmd.verbatim, 600000)
+      await run(cmd.program, cmd.args, dir, cmd.verbatim, 600000, env)
       executable = join(dir, 'node_modules', '.bin', agent + (win ? '.cmd' : ''))
       if (!existsSync(executable))
         throw Error('包已下载，但没有找到 ' + agent + ' 入口。请检查平台与 Node.js 版本。')
@@ -121,17 +129,17 @@ export async function install(
           ?.match(/^TANDEM_PATH=(\/[^\n\r]+)$/)?.[1] || ''
       if (!executable) throw Error('没有找到 WSL 中的安装结果')
     }
-    const p = await probe(agent, { host, executable, distro, model: '' })
+    const p = await probe(agent, { host, executable, distro, model: '' }, env)
     if (!p.ok) throw Error('已安装至 ' + executable + '，版本检测失败。' + p.error)
     return p
   } finally {
     active.delete(agent)
   }
 }
-function invoke(p: Probe, args: string[]) {
+function invoke(p: Probe, args: string[], env?: NodeJS.ProcessEnv) {
   if (p.host === 'native') {
     const cmd = nativeCommand(p.path, args)
-    return run(cmd.program, cmd.args, undefined, cmd.verbatim)
+    return run(cmd.program, cmd.args, env?.HOME, cmd.verbatim, 30000, env)
   }
   return run(wslProgram, [
     ...distroArgs(p.distro),
@@ -169,16 +177,22 @@ export function parseModels(agent: Agent, text: string): string[] {
     ...new Set(ids.filter(s => typeof s === 'string' && /^[a-zA-Z0-9][\w.\-/:+@]{0,139}$/.test(s))),
   ].slice(0, 2000)
 }
-export async function discoverModels(a: Agent, cfg: AgentConfig) {
+export async function discoverModels(a: Agent, cfg: AgentConfig, env?: NodeJS.ProcessEnv) {
   const args = catalog[a].list
   if (!args) return []
-  const p = await probe(a, cfg)
+  const p = await probe(a, cfg, env)
   if (!p.ok) throw Error(p.error || '未找到 CLI')
   const standalone = a === 'opencode' && /\bv?2\.\d+\./i.test(p.version)
-  return parseModels(a, await invoke(p, standalone ? [...args, '--standalone'] : args))
+  return parseModels(a, await invoke(p, standalone ? [...args, '--standalone'] : args, env))
 }
-export async function configureAgent(a: Agent, cfg: AgentConfig, base: string, existingProject = false) {
-  const p = await probe(a, cfg)
+export async function configureAgent(
+  a: Agent,
+  cfg: AgentConfig,
+  base: string,
+  existingProject = false,
+  env?: NodeJS.ProcessEnv,
+) {
+  const p = await probe(a, cfg, env)
   if (!p.ok) throw Error(p.error || '未找到 CLI')
   const args = catalog[a].config
   if (!win) throw Error('请在终端打开 ' + a + ' ' + args.join(' '))
@@ -206,7 +220,7 @@ export async function configureAgent(a: Agent, cfg: AgentConfig, base: string, e
   await new Promise<void>((ok, bad) => {
     const proc = spawn(cmd, ['/d', '/s', '/c', '"start "Tandem" ' + [file, ...argv].map(q).join(' ') + '"'], {
       cwd: base,
-      env: envForChild(),
+      env: env ?? envForChild(),
       windowsHide: true,
       windowsVerbatimArguments: true,
       stdio: 'ignore',

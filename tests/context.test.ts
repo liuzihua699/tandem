@@ -18,6 +18,8 @@ test('会议笔记不泄漏到独立研读，切换 Agent 后带上完整问答�
     settle(w, id, r, { status: 'success', text })
   }
   go('read', '发现矛盾')
+  go('repository', '仓库依据')
+  assert.match(prompt('ask'), /仓库依据/)
   assert.match(prompt('ask'), /会议规则/)
   assert.match(prompt('ask'), /发现矛盾/)
   assert.match(prompt('ask'), /grill-with-docs/)

@@ -8,6 +8,7 @@ import {
   Settings2,
   Monitor,
   Network,
+  Box,
   Bot as BotIcon,
   Cpu,
   ArrowUpRight,
@@ -23,6 +24,7 @@ import { catalog, packageSpec } from '../shared/catalog'
 import { matt } from '../shared/prompts'
 import { Button, Select, Modal, AgentIcon, cn, api, CopyButton, useStudio } from './ui'
 import { AgentSelect, ModelField } from './Agents'
+import { Sandboxes } from './Sandboxes'
 import { BotLibrary, Profiles } from './Library'
 export function AgentPick({
   value,
@@ -35,7 +37,7 @@ export function AgentPick({
 }) {
   return <AgentSelect value={value} change={a => onChange(a!)} inherit={inherit} />
 }
-type Tab = 'desktop' | 'agents' | 'bots' | 'profiles'
+type Tab = 'sandboxes' | 'desktop' | 'agents' | 'bots' | 'profiles'
 export function SettingsPanel({ tab, initial }: { tab?: Tab; initial?: Agent }) {
   const { open, settings, sync, probes, toast, confirm, newChat, flow, surface } = useStudio()
   const [value, set] = useState(settings)
@@ -181,6 +183,7 @@ export function SettingsPanel({ tab, initial }: { tab?: Tab; initial?: Agent }) 
           {menu('desktop', '通用', Monitor)}
           {menu('bots', 'Bots', BotIcon)}
           {menu('profiles', '执行器方案', Cpu)}
+          {menu('sandboxes', 'Agent 沙箱', Box)}
           <button
             disabled={!!busy}
             className="choice"
@@ -223,7 +226,9 @@ export function SettingsPanel({ tab, initial }: { tab?: Tab; initial?: Agent }) 
           ))}
         </aside>
         <div className="choice-detail form" key={section + a}>
-          {section === 'bots' ? (
+          {section === 'sandboxes' ? (
+            <Sandboxes value={value} busy={busy} setBusy={setBusy} save={save} />
+          ) : section === 'bots' ? (
             <BotLibrary
               value={value}
               save={save}
@@ -262,7 +267,7 @@ export function SettingsPanel({ tab, initial }: { tab?: Tab; initial?: Agent }) 
                   </Select>
                 </label>
                 <label>
-                  默认 Agent
+                  新建 Bot 与对话的默认 Agent
                   <AgentPick
                     value={value.defaultAgent}
                     onChange={defaultAgent => set({ ...value, defaultAgent })}
@@ -315,7 +320,7 @@ export function SettingsPanel({ tab, initial }: { tab?: Tab; initial?: Agent }) 
               </div>
               <hr />
               <h3>
-                本机数据　<small>Tandem 1.2.0</small>
+                本机数据　<small>Tandem 1.3.0</small>
               </h3>
               <p className="hint">
                 工作台在本机保存资料、对话和运行输入，未额外加密。请求由所选 CLI

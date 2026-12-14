@@ -1,0 +1,274 @@
+{
+  "flow": {
+    "stages": ["需求对齐", "规格与计划", "开发任务", "交付验收"],
+    "taskPhase": 2,
+    "origin": "四步开发法",
+    "name": "报销单审批改版",
+    "root": "",
+    "agent": "pi",
+    "goal": "让员工可以修改报销金额，处理不同版本的审批结果。",
+    "id": "4030c7c3-e6cf-4d94-a8dc-7d8fa0efcbdb",
+    "demo": true,
+    "auto": false,
+    "writeAllowed": false,
+    "created": 1797214639124,
+    "updated": 1797214639128,
+    "checks": [],
+    "materials": [
+      {
+        "id": "46650536-75f6-489d-a2ab-8065ca6af201",
+        "at": 1797214639125,
+        "name": "报销单需求.md",
+        "content": "员工可能在提交后发现报销金额错误。希望在原报销单上修改金额，财务需要保留完整的变更记录。"
+      },
+      {
+        "id": "97ebf130-1946-4564-8576-3896b271e4e3",
+        "at": 1797214639125,
+        "name": "审批接口说明.md",
+        "content": "每条审批结果携带报销单号、版本号与审批状态。不同版本的通知可能乱序或多次送达。"
+      }
+    ],
+    "tickets": [],
+    "archived": [],
+    "steps": [
+      {
+        "id": "read",
+        "title": "AI 研读文档",
+        "kind": "read",
+        "phase": 0,
+        "deps": [],
+        "skill": "domain-modeling",
+        "prompt": "",
+        "status": "done",
+        "messages": [
+          {
+            "id": "b3b5bc17-ddea-4b45-aa58-5fb4169508c8",
+            "at": 1797214639126,
+            "role": "human",
+            "text": "请独立研读项目资料，给出你的理解和疑点。",
+            "runId": "606fe44a-033c-4f4d-8bf7-27bea98e8ba2"
+          },
+          {
+            "id": "3d211c1d-d874-455d-8330-85eabb48cdc9",
+            "at": 1797214639127,
+            "role": "ai",
+            "text": "## 文档中的现状\n员工需要修改已提交报销单的金额。审批通知包含单号和版本号。\n\n**待澄清**\n- 修改金额后是否必须重新送审？\n- 历史审批结果晚到时，按哪一版处理？",
+            "agent": "demo",
+            "runId": "606fe44a-033c-4f4d-8bf7-27bea98e8ba2"
+          }
+        ],
+        "revisions": [
+          {
+            "id": "9754616c-d392-4ead-8d77-3def7090998b",
+            "at": 1797214639127,
+            "content": "## 文档中的现状\n员工需要修改已提交报销单的金额。审批通知包含单号和版本号。\n\n**待澄清**\n- 修改金额后是否必须重新送审？\n- 历史审批结果晚到时，按哪一版处理？",
+            "by": "demo",
+            "runId": "606fe44a-033c-4f4d-8bf7-27bea98e8ba2"
+          }
+        ],
+        "startIndex": 0,
+        "updated": 1797214639127,
+        "stale": false,
+        "position": {
+          "x": 50,
+          "y": 20
+        }
+      },
+      {
+        "id": "meeting",
+        "title": "产品会议笔记",
+        "kind": "meeting",
+        "phase": 0,
+        "deps": [],
+        "prompt": "",
+        "status": "done",
+        "messages": [
+          {
+            "id": "ff29868c-20af-4fe4-b860-1f3d7460204f",
+            "at": 1797214639127,
+            "role": "notice",
+            "text": "已确认 · 产品会议笔记"
+          }
+        ],
+        "revisions": [
+          {
+            "id": "8ba6116f-7371-4ee1-b702-b0f16675aa59",
+            "at": 1797214639127,
+            "content": "产品希望员工在原单据上修正金额，不需要重新填写整张单。修改动作需要保留记录。",
+            "by": "human"
+          }
+        ],
+        "startIndex": 0,
+        "updated": 1797214639127,
+        "stale": false
+      },
+      {
+        "id": "ask",
+        "title": "AI 向我提问",
+        "kind": "ask",
+        "phase": 0,
+        "deps": ["read", "meeting"],
+        "skill": "grill-with-docs",
+        "prompt": "",
+        "status": "waiting",
+        "messages": [
+          {
+            "id": "ebb092e1-e0d2-4827-b60a-8df086da4533",
+            "at": 1797214639127,
+            "role": "human",
+            "text": "请开始第一轮提问。",
+            "runId": "e3b8946b-736e-4a24-b429-ad8b64d66b91"
+          },
+          {
+            "id": "43390c14-2ee6-428e-98c4-1c91083bcd37",
+            "at": 1797214639127,
+            "role": "ai",
+            "text": "我读完了需求文档和会议笔记。还有一条规则需要你确认。\n\n**报销单提交后还能修改金额吗？**\n\n建议允许修改，但改完必须重新提交审核，避免审批人看到的金额与实际金额不一致。",
+            "agent": "demo",
+            "runId": "e3b8946b-736e-4a24-b429-ad8b64d66b91"
+          }
+        ],
+        "revisions": [
+          {
+            "id": "b966207b-c759-4b1c-9c2d-4e16b67bec58",
+            "at": 1797214639127,
+            "content": "我读完了需求文档和会议笔记。还有一条规则需要你确认。\n\n**报销单提交后还能修改金额吗？**\n\n建议允许修改，但改完必须重新提交审核，避免审批人看到的金额与实际金额不一致。",
+            "by": "demo",
+            "runId": "e3b8946b-736e-4a24-b429-ad8b64d66b91"
+          }
+        ],
+        "startIndex": 0,
+        "updated": 1797214639127,
+        "stale": false
+      },
+      {
+        "id": "challenge",
+        "title": "我反问 AI",
+        "kind": "challenge",
+        "phase": 0,
+        "deps": ["ask"],
+        "skill": "grilling",
+        "prompt": "",
+        "status": "idle",
+        "messages": [],
+        "revisions": [],
+        "startIndex": 0,
+        "updated": 1797214639125
+      },
+      {
+        "id": "spec",
+        "title": "编写 Spec",
+        "kind": "spec",
+        "phase": 1,
+        "deps": ["challenge"],
+        "skill": "to-spec",
+        "prompt": "",
+        "status": "idle",
+        "messages": [],
+        "revisions": [],
+        "startIndex": 0,
+        "updated": 1797214639125,
+        "model": "example-model"
+      },
+      {
+        "id": "sign",
+        "title": "确认 Spec",
+        "kind": "sign",
+        "phase": 1,
+        "deps": ["spec"],
+        "prompt": "",
+        "status": "idle",
+        "messages": [],
+        "revisions": [],
+        "startIndex": 0,
+        "updated": 1797214639125
+      },
+      {
+        "id": "plan",
+        "title": "开始实施",
+        "kind": "plan",
+        "phase": 1,
+        "deps": ["sign"],
+        "skill": "to-tickets",
+        "prompt": "",
+        "status": "idle",
+        "messages": [],
+        "revisions": [],
+        "startIndex": 0,
+        "updated": 1797214639125
+      },
+      {
+        "id": "verify",
+        "title": "集成验证",
+        "kind": "verify",
+        "phase": 3,
+        "deps": ["plan"],
+        "skill": "tdd",
+        "prompt": "",
+        "status": "idle",
+        "messages": [],
+        "revisions": [],
+        "startIndex": 0,
+        "updated": 1797214639125
+      },
+      {
+        "id": "accept",
+        "title": "交付验收",
+        "kind": "accept",
+        "phase": 3,
+        "deps": ["verify"],
+        "skill": "handoff",
+        "prompt": "",
+        "status": "idle",
+        "messages": [],
+        "revisions": [],
+        "startIndex": 0,
+        "updated": 1797214639125
+      },
+      {
+        "id": "754435e6-f0fe-46ae-927b-ec4582e62fba",
+        "title": "旧版复核节点",
+        "kind": "custom",
+        "phase": 0,
+        "deps": ["read"],
+        "prompt": "旧版复核输入",
+        "status": "idle",
+        "messages": [],
+        "revisions": [],
+        "startIndex": 0,
+        "updated": 1797214639127,
+        "agent": "claude",
+        "write": false
+      }
+    ]
+  },
+  "runs": [
+    {
+      "id": "e3b8946b-736e-4a24-b429-ad8b64d66b91",
+      "flow": "4030c7c3-e6cf-4d94-a8dc-7d8fa0efcbdb",
+      "node": "ask",
+      "title": "AI 向我提问",
+      "agent": "demo",
+      "model": "",
+      "host": "本地",
+      "command": "内置示例 · 无外部调用",
+      "start": 1797214639127,
+      "status": "success",
+      "end": 1797214639127
+    },
+    {
+      "id": "606fe44a-033c-4f4d-8bf7-27bea98e8ba2",
+      "flow": "4030c7c3-e6cf-4d94-a8dc-7d8fa0efcbdb",
+      "node": "read",
+      "title": "AI 研读文档",
+      "agent": "demo",
+      "model": "",
+      "host": "本地",
+      "command": "内置示例 · 无外部调用",
+      "start": 1797214639125,
+      "status": "success",
+      "end": 1797214639127
+    }
+  ],
+  "templates": []
+}

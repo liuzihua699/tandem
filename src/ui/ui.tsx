@@ -89,6 +89,8 @@ export const chars = (s: string) => s.length.toLocaleString() + ' 字符'
 export const cn = (...names: unknown[]) => names.filter(Boolean).join(' ')
 export const STEP: Record<Kind, { icon: LucideIcon; tone: string; role: string }> = {
   manual: { icon: UserRound, tone: 'orange', role: '由你记录和确认结果' },
+  repository: { icon: SquareCode, tone: 'violet', role: '只读分析这个仓库的实现与影响' },
+  document: { icon: FileText, tone: 'blue', role: '按已确认的范围生成独立文档' },
   read: { icon: BookOpenText, tone: 'blue', role: '梳理需求、假设和疑点' },
   meeting: { icon: NotebookPen, tone: 'orange', role: '记录产品讨论与业务规则' },
   ask: { icon: MessagesSquare, tone: 'green', role: '逐条确认业务规则' },
@@ -133,8 +135,9 @@ export type Page = 'delivery' | 'canvas' | 'documents' | 'runs' | 'outputs' | 'l
 export type Tab = 'collab' | 'chat' | 'events' | 'context' | 'output'
 export type PhaseFilter = Phase | 'all'
 export type Overlay =
-  | { name: 'new'; agent?: Agent; template?: string }
-  | { name: 'settings'; tab?: 'agents' | 'desktop' | 'profiles' | 'bots'; agent?: Agent }
+  | { name: 'new'; template?: string }
+  | { name: 'documents'; confirmId?: string }
+  | { name: 'settings'; tab?: 'agents' | 'desktop' | 'profiles' | 'bots' | 'sandboxes'; agent?: Agent }
   | { name: 'skills'; skill?: Skill }
   | {
       name:

@@ -13,6 +13,8 @@ import {
   MessageCircle,
   BookOpenCheck,
 } from 'lucide-react'
+import { DocumentsBar, ReviewBundle } from './Documents'
+import { confirmsDocuments, documentNodes } from '../shared/workflow'
 import { names } from '../shared/types'
 import {
   checklist,
@@ -69,6 +71,7 @@ export function Output() {
     })
   }
   async function finish() {
+    if (confirmsDocuments(w, s)) return open({ name: 'documents', confirmId: s.id })
     const updated = await act({ type: 'approve', id: s.id, text: meeting ? draft : undefined })
     if (s.kind === 'accept') toast('已签收全部验收条款')
     if (s.kind !== 'accept' || updated.steps.some(n => n.deps.includes(s.id))) advance(updated, s.id)
@@ -88,6 +91,7 @@ export function Output() {
   return (
     <>
       <div className={cn('output-content', s.kind === 'accept' && 'acceptance')}>
+        <DocumentsBar step={s} />
         {s.stale && (
           <div className="warning-block">上游已有变化，之前的产出仅作留档。请重新执行当前节点。</div>
         )}
@@ -138,11 +142,17 @@ export function Output() {
             <div className="decision">
               <BookOpenCheck size={19} />
               <div>
-                <b>{signed ? '待签署 · Spec v' + signed.revisions.length : '请确认本节点的上游产出'}</b>
-                <p>确认后，任务拆分、开发和验收将使用这一版。需要修改时可退回起草节点。</p>
+                <b>
+                  {signed
+                    ? documentNodes(w).length
+                      ? '请逐份核对 · 共 ' + (1 + documentNodes(w).length) + ' 份'
+                      : '待签署 · Spec v' + signed.revisions.length
+                    : '请确认本节点的上游产出'}
+                </b>
+                <p>签署后，任务拆分、开发和验收使用这里的版本。可退回单份文档修改。</p>
               </div>
             </div>
-            {signed ? <Markdown text={output(signed)} /> : s.deps.map(id => <Dependency key={id} id={id} />)}
+            {signed ? <ReviewBundle spec={signed} /> : s.deps.map(id => <Dependency key={id} id={id} />)}
           </>
         ) : s.kind === 'accept' && idle ? (
           <>
@@ -283,7 +293,7 @@ export function Output() {
             )}
             {!old &&
               idle &&
-              ['spec', 'read', 'custom'].includes(s.kind) &&
+              ['spec', 'document', 'repository', 'read', 'custom'].includes(s.kind) &&
               !s.write &&
               !needsVerdict(s) &&
               !editing && (
@@ -344,7 +354,9 @@ export function Output() {
                       : '确认会议笔记'
                     : s.kind === 'sign'
                       ? signed
-                        ? '签署 Spec v' + signed.revisions.length
+                        ? documentNodes(w).length
+                          ? '签署全部 ' + (1 + documentNodes(w).length) + ' 份文档'
+                          : '签署 Spec v' + signed.revisions.length
                         : '确认上游产出'
                       : '确认交付'}
                   <Check size={16} />
@@ -375,7 +387,9 @@ export function Output() {
                 <Button onClick={() => changeTab('chat')}>继续讨论</Button>
                 <Button className="primary grow" disabled={!!s.feedback} onClick={finish}>
                   {s.kind === 'spec' && w.steps.some(n => n.kind === 'sign' && n.deps.includes(s.id))
-                    ? '送交确认'
+                    ? documentNodes(w).length
+                      ? '确认并展开文档编写'
+                      : '送交确认'
                     : '确认产出'}
                   <ArrowRight size={15} />
                 </Button>

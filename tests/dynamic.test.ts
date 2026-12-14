@@ -194,7 +194,7 @@ test('角色分工优先于单项任务，配置可以复用，当前项目的�
   assert.equal(node(w, 'A-test').model, 'test-model')
   assert.equal(node(w, 'A-build').model, 'sonnet')
   assert.equal(node(w, 'A-review').agent, 'dsh')
-  assert.equal(node(w, 'A-review').model, undefined)
+  assert.equal(node(w, 'A-review').model, '')
   assert.equal(node(w, 'A-merge').agent, undefined)
   change(w, { type: 'assign', id: 'A-build', agent: 'codex', model: 'one-project' })
   const template = capture(w, '角色预设', '')

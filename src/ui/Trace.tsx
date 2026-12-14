@@ -264,7 +264,9 @@ export function Context({ runs, active }: Props) {
   const [preview, setPreview] = useState('')
   const [source, setSource] = useState(active ? 'sent' : 'preview')
   const agent = executor(w, s)
-  const model = s.bot?.model || s.model || (agent !== 'demo' && settings.agents[agent].model)
+  const sandbox = s.bot?.sandbox ?? s.sandbox
+  const environment = settings.sandboxes.find(b => b.id === sandbox)
+  const model = s.bot?.model ?? s.model ?? (!sandbox && agent !== 'demo' && settings.agents[agent].model)
   useEffect(() => {
     let live = true
     void api<string>({
@@ -293,11 +295,14 @@ export function Context({ runs, active }: Props) {
         <dd>
           {names[agent]}
           {model ? ' · ' + model : ''}
+          {sandbox && ' · 沙箱 ' + (settings.sandboxes.find(b => b.id === sandbox)?.name ?? '不可用')}
         </dd>
         <dt>工作目录</dt>
         <dd>
           {active?.workspace ||
-            (!w.demo && s.space ? '独立副本 · ' + s.ticket : w.root || '本地演练 · 不操作文件')}
+            (!w.demo && s.space
+              ? '独立副本 · ' + s.ticket
+              : s.extraRoot || w.root || '本地演练 · 不操作文件')}
           {!w.demo && s.space && (!active?.workspace || active.workspace.includes(s.space)) && (
             <button className="inline-link" onClick={() => api({ cmd: 'openSpace', flow: w.id, id: s.id })}>
               打开副本
@@ -317,7 +322,19 @@ export function Context({ runs, active }: Props) {
                   ? '只读工具 · 不能运行命令'
                   : '只读'}
         </dd>
-        {s.skill && (
+        {sandbox && (
+          <>
+            <dt>沙箱技能</dt>
+            <dd>
+              {[...(environment?.skills ?? []), ...(environment?.localSkills ?? []).map(k => k.name)].join(
+                '、',
+              ) || '未注入技能'}
+            </dd>
+            <dt>托管 MCP</dt>
+            <dd>{environment?.servers.map(m => m.name).join('、') || '无'}</dd>
+          </>
+        )}
+        {!sandbox && s.skill && (
           <>
             <dt>Matt</dt>
             <dd>

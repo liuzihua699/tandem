@@ -13,20 +13,22 @@ function reply(w: Workflow, id: string, text: string, user = '开始') {
   settle(w, id, runId, { status: 'success', text })
 }
 const gate = (w: Workflow, id: string, text?: string) => change(w, { type: 'approve', id, text })
-test('研读和会议可以独立完成。必须收集两边的输入才能进入双向问答', () => {
+test('资料、会议与代码可独立完成。三方齐备后进入提问', () => {
   const w = make()
   assert.deepEqual(
     ready(w).map(n => n.id),
-    ['read', 'meeting'],
+    ['read', 'meeting', 'repository'],
   )
   assert.throws(() => reply(w, 'ask', '开始提问'), /前置/)
   reply(w, 'read', '已有需求。')
   assert.deepEqual(
     ready(w).map(n => n.id),
-    ['meeting'],
+    ['meeting', 'repository'],
   )
   assert.throws(() => gate(w, 'meeting'), /会议/)
   gate(w, 'meeting', '已和产品沟通')
+  assert.throws(() => reply(w, 'ask', '未研读'), /代码仓库/)
+  reply(w, 'repository', '已核对实现')
   assert.deepEqual(
     ready(w).map(n => n.id),
     ['ask'],
@@ -116,6 +118,7 @@ test('任务按指定依赖拆成独立的测试、实现、审查节点。拒�
 function collect() {
   const w = make()
   reply(w, 'read', '需求摘要')
+  reply(w, 'repository', '当前实现')
   gate(w, 'meeting', '改完重提')
   return w
 }
@@ -153,7 +156,7 @@ test('批量指派同类开发节点，只修改未运行的同类节点。集�
   const w = signed()
   send(w, { type: 'plan', tickets }, { type: 'assign', id: 'T1-review', agent: 'claude', sameKind: true })
   assert.equal(node(w, 'T2-review').agent, 'claude')
-  assert.equal(node(w, 'T1-build').agent, undefined)
+  assert.equal(node(w, 'T1-build').bot?.agent, 'codex')
   send(w, { type: 'configure', id: 'verify', title: '实测', prompt: '执行 npm test', write: true })
   assert.equal(node(w, 'verify').write, true)
   send(w, { type: 'configure', id: 'ask', title: '提问', prompt: '', write: true })

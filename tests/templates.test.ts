@@ -117,6 +117,8 @@ test('四步法的所有原始节点和连线都可改动，签署、拆分和�
   const w = createFlow(p)
   change(w, { type: 'connect', from: 'meeting', to: 'ask', remove: true })
   change(w, { type: 'remove', id: 'read' })
+  assert.deepEqual(node(w, 'ask').deps, ['repository'])
+  change(w, { type: 'remove', id: 'repository' })
   assert.deepEqual(node(w, 'ask').deps, [])
   approve(w, 'meeting', '这个不再是提问依据')
   assert.doesNotMatch(
@@ -134,8 +136,8 @@ test('四步法的所有原始节点和连线都可改动，签署、拆分和�
   assert.deepEqual(t.steps.find(n => n.id === 'accept')?.deps, ['plan'])
   assert.equal(t.steps.length, 3)
   assert.doesNotMatch(JSON.stringify(t), /X-review|说明/)
-  assert.equal(fourSteps().steps.length, 9)
-  assert.deepEqual(node(createFlow(p), 'ask').deps, ['read', 'meeting'])
+  assert.equal(fourSteps().steps.length, 10)
+  assert.deepEqual(node(createFlow(p), 'ask').deps, ['read', 'meeting', 'repository'])
 })
 test('拒绝未知字段、引用错误、重复、无效阶段和环。模板删除不影响已有工作流', () => {
   const item = fourSteps()
@@ -156,7 +158,7 @@ test('拒绝未知字段、引用错误、重复、无效阶段和环。模板�
     assert.equal(db.templates().length, 1)
     db.deleteTemplate(id)
     assert.throws(() => db.template(id))
-    assert.equal(db.get(w.id).steps.length, 9)
+    assert.equal(db.get(w.id).steps.length, 10)
   } finally {
     db.close()
   }

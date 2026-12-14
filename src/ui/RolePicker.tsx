@@ -6,13 +6,19 @@ import { BotSelect, ModelField } from './Agents'
 import { assignment } from '../shared/bots'
 
 export function RolePicker({ value, update }: { value: Roles; update: (v: Roles) => void }) {
-  const { settings, flow } = useStudio()
+  const { settings } = useStudio()
   const entries = roles.filter(k => value[k])
   function change(k: Role, agent?: Agent, model?: string) {
     const next = { ...value }
     if (agent) {
       const bot = next[k]?.bot
-      next[k] = { agent, model, bot: bot ? { ...bot, agent, model, profile: undefined } : undefined }
+      const sandbox = next[k]?.agent === agent ? next[k]?.sandbox : undefined
+      next[k] = {
+        agent,
+        model,
+        sandbox,
+        bot: bot ? { ...bot, agent, model, sandbox, profileId: undefined, profile: undefined } : undefined,
+      }
     } else delete next[k]
     update(next)
   }
@@ -38,7 +44,7 @@ export function RolePicker({ value, update }: { value: Roles; update: (v: Roles)
                 change={bot => {
                   const next = { ...value }
                   if (!bot) delete next[k]
-                  else next[k] = { ...assignment(bot), agent: bot.agent ?? flow.agent }
+                  else next[k] = { ...assignment(bot), agent: bot.agent ?? settings.defaultAgent }
                   update(next)
                 }}
               />
@@ -57,9 +63,13 @@ export function RolePicker({ value, update }: { value: Roles; update: (v: Roles)
               {agent ? (
                 <ModelField
                   key={agent}
+                  sandbox={value[k]?.sandbox}
                   label={roleNames[k] + '模型'}
                   value={value[k]?.model ?? ''}
-                  placeholder={settings.agents[agent].model || '默认模型'}
+                  placeholder={
+                    (value[k]?.model === undefined && !value[k]?.sandbox && settings.agents[agent].model) ||
+                    'CLI 默认模型'
+                  }
                   agent={agent}
                   change={m => change(k, agent, m)}
                 />

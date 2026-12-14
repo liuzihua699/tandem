@@ -6,9 +6,7 @@ import {
   Folder,
   Plus,
   Trash2,
-  FileUp,
   Settings2,
-  X,
   Check,
   Boxes,
   ArrowRight,
@@ -18,63 +16,11 @@ import {
   FilePlus2,
   ShieldCheck,
 } from 'lucide-react'
-import type { Agent } from '../shared/types'
+import type { Source } from '../shared/types'
 import { TemplatePicker } from './Templates'
 import { inputDependents, stagesOf } from '../shared/workflow'
 import { Button, IconButton, Modal, Select, CopyButton, cn, useStudio, api, when, chars } from './ui'
-import { AgentPick } from './Settings'
-
-type Source = { name: string; content: string }
-const total = (docs: Source[]) => docs.reduce((sum, item) => sum + item.content.length, 0)
-function Upload({ files, set }: { files: Source[]; set: (files: Source[]) => void }) {
-  const { toast } = useStudio()
-  const [busy, wait] = useState(false)
-  async function choose() {
-    wait(true)
-    try {
-      const list = await api<Source[] | null>({ cmd: 'pick', kind: 'documents' })
-      if (!list?.length) return
-      const next = [...files, ...list].filter(
-        (m, i, arr) => arr.findIndex(f => f.content === m.content && f.name === m.name) === i,
-      )
-      if (total(next) > 420000 || next.length > 100) {
-        toast('一次最多导入 100 份文件，共 42 万字符。', true)
-        return
-      }
-      set(next)
-    } finally {
-      wait(false)
-    }
-  }
-  return (
-    <div className="field">
-      <div className="row">
-        <b className="grow">需求资料 {files.length > 0 ? '· ' + files.length : ''}</b>
-        <Button className="small" disabled={busy} onClick={choose}>
-          <FileUp size={14} />
-          {busy ? '正在读取' : '从文件导入'}
-        </Button>
-      </div>
-      {!!files.length && (
-        <div className="file-set">
-          {files.map((m, i) => (
-            <div className="row" key={i}>
-              <FileText size={15} />
-              <span className="grow ellipsis">{m.name}</span>
-              <small>{chars(m.content)}</small>
-              <IconButton title="移除" onClick={() => set(files.filter((_, j) => i !== j))}>
-                <X />
-              </IconButton>
-            </div>
-          ))}
-        </div>
-      )}
-      <p className="hint">
-        支持多选 Markdown、TXT、DOCX、文本型 PDF、CSV 等。单份最多 15 万字符，总计 42 万字符。
-      </p>
-    </div>
-  )
-}
+import { Upload, total, ExtraRoots, RepositoryPath, sourceTitle } from './Intake'
 function ParallelExample({ disabled = false }: { disabled?: boolean }) {
   const { sync, toast } = useStudio()
   const [busy, setBusy] = useState(false)
@@ -98,16 +44,17 @@ function ParallelExample({ disabled = false }: { disabled?: boolean }) {
     </Button>
   )
 }
-export function NewFlow({ agent, template }: { agent?: Agent; template?: string }) {
-  const { open, settings, sync, toast, templates, defaultTemplate, probes } = useStudio()
+export function NewFlow({ template }: { template?: string }) {
+  const { open, sync, toast, templates, defaultTemplate } = useStudio()
   const [preset, choose] = useState(template || defaultTemplate)
   const initial = templates.find(t => t.id === preset)
   const [data, set] = useState({
     name: '',
     goal: '',
-    agent: agent || initial?.agent || settings.defaultAgent,
+    repositories: [] as string[],
     root: '',
   })
+  const [editing, pending] = useState(false)
   const [files, update] = useState<Source[]>([])
   const [busy, wait] = useState(false)
   const close = () => open(null)
@@ -131,7 +78,7 @@ export function NewFlow({ agent, template }: { agent?: Agent; template?: string 
     try {
       const id = await api<string>({
         cmd: 'new',
-        data: { ...data, root: data.root.trim() },
+        data: { ...data, root: data.root.trim(), repositories: data.repositories.map(v => v.trim()) },
         materials: files,
         template: preset,
       })
@@ -144,39 +91,24 @@ export function NewFlow({ agent, template }: { agent?: Agent; template?: string 
   return (
     <Modal
       title="新建需求"
+      size="new-demand"
       icon={Plus}
       sub="选择工程和流程编排，导入这次需求的资料。"
       onClose={close}
       footer={
         <>
-          <Button
-            className="subtle"
-            disabled={busy || !!files.length || !!data.root.trim() || !!data.goal.trim()}
-            title="用所选模板创建本地演练草稿，无需项目目录"
-            onClick={async () => {
-              const id = await api<string>({
-                cmd: 'draft',
-                template: preset,
-                name: data.name.trim() || undefined,
-              })
-              await sync(id, true)
-              toast('已进入编排草稿，演练不会调用真实模型。')
-            }}
-          >
-            <FlaskConical size={14} />
-            仅编排草稿
-          </Button>
-          <ParallelExample
-            disabled={
-              busy || !!files.length || !!data.root.trim() || !!data.name.trim() || !!data.goal.trim()
-            }
-          />
           <span className="grow" />
           <Button onClick={close}>取消</Button>
           <Button
             className="primary"
             onClick={create}
-            disabled={busy || !data.name.trim() || !data.root.trim()}
+            disabled={
+              busy ||
+              editing ||
+              !data.name.trim() ||
+              !data.root.trim() ||
+              data.repositories.some(r => !r.trim())
+            }
           >
             创建需求
             <ArrowRight size={15} />
@@ -185,72 +117,53 @@ export function NewFlow({ agent, template }: { agent?: Agent; template?: string 
       }
     >
       <div className="form">
-        <TemplatePicker
-          value={preset}
-          change={t => {
-            choose(t.id)
-            set({ ...data, agent: t.agent || data.agent })
-          }}
-        />
-        <div className="field">
-          <label htmlFor="project-root">项目目录</label>
-          <div className="row">
-            <input
-              id="project-root"
-              value={data.root}
-              onChange={e => set({ ...data, root: e.target.value })}
-              placeholder="选择本机上的可信代码目录"
-            />
-            <Button onClick={folder}>
-              <FolderOpen size={15} />
-              选择目录
-            </Button>
+        <TemplatePicker value={preset} change={t => choose(t.id)} />
+        <div className="intake-columns">
+          <div className="form">
+            <div className="field">
+              <label htmlFor="project-root">
+                主项目目录 <small>研读与实施</small>
+              </label>
+              <div className="row">
+                <RepositoryPath
+                  id="project-root"
+                  value={data.root}
+                  onChange={e => set({ ...data, root: e.target.value })}
+                  placeholder="选择本机上的可信代码目录"
+                />
+                <Button onClick={folder}>
+                  <FolderOpen size={15} />
+                  选择目录
+                </Button>
+              </div>
+              <ExtraRoots paths={data.repositories} update={repositories => set({ ...data, repositories })} />
+            </div>
+            <label>
+              需求名称
+              <input
+                autoFocus
+                maxLength={90}
+                value={data.name}
+                onChange={e => set({ ...data, name: e.target.value })}
+                placeholder="例如，报销单多级审批"
+              />
+            </label>
+            <label>
+              需求目标 <small>可选</small>
+              <textarea
+                rows={3}
+                maxLength={150000}
+                value={data.goal}
+                onChange={e => set({ ...data, goal: e.target.value })}
+                placeholder="希望为谁解决什么问题？哪些行为必须保持不变？"
+              />
+            </label>
           </div>
+          <Upload files={files} set={update} pending={pending} />
         </div>
-        <div className="field-grid">
-          <label>
-            需求名称
-            <input
-              autoFocus
-              maxLength={90}
-              value={data.name}
-              onChange={e => set({ ...data, name: e.target.value })}
-              placeholder="例如，报销单多级审批"
-            />
-          </label>
-          <label>
-            默认 Agent
-            <AgentPick value={data.agent} onChange={agent => set({ ...data, agent })} />
-            {probes[data.agent] && !probes[data.agent]?.ok && (
-              <button
-                type="button"
-                className="text-action"
-                onClick={() => open({ name: 'settings', tab: 'agents', agent: data.agent })}
-              >
-                下载与配置
-              </button>
-            )}
-          </label>
-        </div>
-        <label>
-          需求目标 <small>可选</small>
-          <textarea
-            rows={3}
-            maxLength={150000}
-            value={data.goal}
-            onChange={e => set({ ...data, goal: e.target.value })}
-            placeholder="希望为谁解决什么问题？哪些行为必须保持不变？"
-          />
-        </label>
-        <Upload files={files} set={update} />
         <div className="probe-result gray">
           <ShieldCheck size={16} />
-          <div className="grow">
-            创建后不会自动调用模型。运行时，CLI 将收到节点上下文并访问项目。
-            {data.agent === 'dsh'
-              ? 'DSH 需要支持 headless 读写权限预设，请先检查配置。'
-              : '开发节点需另行授权写入。'}
-          </div>
+          <div className="grow">创建后可在节点分配 Bot。运行时才会调用模型，开发写入需单独授权。</div>
         </div>
       </div>
     </Modal>
@@ -316,7 +229,11 @@ export function Projects() {
 }
 export function Project() {
   const { flow: w, act, sync, summaries, confirm, open, exportDoc, toast, home } = useStudio()
-  const [data, set] = useState({ name: w.name, goal: w.goal, agent: w.agent })
+  const [data, set] = useState({
+    name: w.name,
+    goal: w.goal,
+    repositories: w.repositories ?? ([] as string[]),
+  })
   const close = () => open(null)
   async function save() {
     if (
@@ -329,7 +246,18 @@ export function Project() {
       }))
     )
       return
-    await act({ type: 'project', ...data })
+    const directories = data.repositories.map(p => p.trim())
+    if (
+      JSON.stringify(directories) !== JSON.stringify(w.repositories ?? []) &&
+      w.steps.some(n => n.status !== 'idle') &&
+      !(await confirm({
+        title: '更新研读仓库？',
+        body: '保留已有仓库的阅读记录。汇总仓库结论的节点及其下游需要重新确认。',
+        ok: '更新仓库',
+      }))
+    )
+      return
+    await act({ type: 'project', ...data, repositories: directories })
     close()
     toast('已保存工作流')
   }
@@ -367,7 +295,11 @@ export function Project() {
           </Button>
           <span className="grow" />
           <Button onClick={close}>取消</Button>
-          <Button className="primary" disabled={!data.name.trim()} onClick={save}>
+          <Button
+            className="primary"
+            disabled={!data.name.trim() || data.repositories.some(r => !r.trim())}
+            onClick={save}
+          >
             保存
           </Button>
         </>
@@ -386,10 +318,7 @@ export function Project() {
             onChange={e => set({ ...data, goal: e.target.value })}
           />
         </label>
-        <label>
-          默认 Agent
-          <AgentPick value={data.agent} onChange={agent => set({ ...data, agent })} />
-        </label>
+
         {w.demo ? (
           <div className="probe-result green">
             <FlaskConical size={16} />
@@ -409,6 +338,7 @@ export function Project() {
                 </IconButton>
               </div>
             </div>
+            <ExtraRoots paths={data.repositories} update={repositories => set({ ...data, repositories })} />
             <div className="row">
               <ShieldCheck size={16} />
               <span className="grow">
@@ -441,6 +371,7 @@ export function Project() {
 export function AddMaterial({ initial }: { initial?: number }) {
   const [scope, choose] = useState<number | undefined>(initial)
   const { flow: w, act, open, confirm, toast } = useStudio()
+  const [editing, pending] = useState(false)
   const [files, set] = useState<Source[]>([])
   const [content, type] = useState('')
   const [name, label] = useState('')
@@ -473,7 +404,7 @@ export function AddMaterial({ initial }: { initial?: number }) {
         <>
           <small className={cn('grow', size > 420000 && 'red')}>{size.toLocaleString()} / 420,000 字符</small>
           <Button onClick={close}>取消</Button>
-          <Button className="primary" disabled={!items.length || size > 420000} onClick={save}>
+          <Button className="primary" disabled={editing || !items.length || size > 420000} onClick={save}>
             添加资料{items.length ? ' (' + items.length + ')' : ''}
           </Button>
         </>
@@ -495,7 +426,7 @@ export function AddMaterial({ initial }: { initial?: number }) {
             ))}
           </Select>
         </label>
-        <Upload files={files} set={set} />
+        <Upload files={files} set={set} pending={pending} paste={false} />
         <hr />
         <label>
           或粘贴文字
@@ -536,6 +467,15 @@ export function Article({ id }: { id?: string }) {
           : ''
       }
     >
+      {doc?.url && (
+        <div className="decision">
+          <div className="grow">
+            <b>{sourceTitle(doc)}</b>
+            <p className="path">{doc.url}</p>
+          </div>
+          <CopyButton text={doc.url} />
+        </div>
+      )}
       {doc?.from && (
         <div className="decision">
           <FileText size={17} />

@@ -1,4 +1,4 @@
-import { enterProject } from './desktop.mjs'
+import { captureHidden, enterProject } from './desktop.mjs'
 import { _electron as electron } from 'playwright'
 import { mkdirSync, existsSync } from 'node:fs'
 import path from 'node:path'
@@ -22,7 +22,7 @@ try {
   })
   const shot = async s => {
     await p.waitForTimeout(380)
-    await p.screenshot({ path: path.join(artifacts, s + '.png'), scale: 'css' })
+    await captureHidden(app, path.join(artifacts, s + '.png'))
   }
   const ui = async selector => p.locator(selector).first().waitFor()
   const state = async () => p.evaluate(async () => window.tandem.invoke({ cmd: 'boot' }))
@@ -87,6 +87,7 @@ try {
     await p.getByText('新版仍然是', { exact: false }).first().waitFor()
     await shot('02-challenge')
     await click('完成反问')
+    await click('确认并进入需求拆分')
     await click('生成 Spec')
     await click('审阅 Spec')
     await ui('.artifact .markdown')
@@ -139,11 +140,11 @@ try {
     await ui('[data-id="accept"]')
     await p.locator('.toast').waitFor({ state: 'hidden' })
     assert.equal(await p.locator('.phase-title').count(), 4)
-    assert.equal(await p.locator('.overview-card').count(), 18)
+    assert.equal(await p.locator('.overview-card').count(), 19)
     assert.equal(await p.getByText('ELK 不可用，使用纵向排列').count(), 0)
     await shot('08-overview')
     await click('列表视图')
-    assert.equal(await p.locator('.step-list .item-line').count(), 18)
+    assert.equal(await p.locator('.step-list .item-line').count(), 19)
     await nav('需求资料')
     await p.locator('.item-line').first().getByRole('button').first().click()
     await ui('.article pre')
@@ -203,7 +204,7 @@ try {
     let real = (await state()).flow
     assert.equal(real.demo, false)
     assert.equal(real.steps[0].agent, 'claude')
-    assert.equal(real.steps[2].agent, 'dsh')
+    assert.equal(real.steps.find(n => n.id === 'ask').agent, 'dsh')
     assert.equal(real.materials.length, 1)
     await click('添加节点')
     await p.locator('.modal input').first().fill('检查需求合法性')
@@ -250,7 +251,7 @@ try {
     await shot('15-before-plan')
     await app.evaluate(({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows()[0]
-      win.unmaximize()
+      if (win.isVisible()) throw Error('Expected a hidden window')
       win.setSize(1100, 680)
     })
     await phase('需求对齐')
@@ -286,7 +287,7 @@ try {
     await restored.locator('[data-id="accept"]').waitFor({ timeout: 10000 })
     const reopened = await restored.evaluate(async () => window.tandem.invoke({ cmd: 'boot' }))
     assert.equal(reopened.flow.id === real.id, false)
-    assert.equal(reopened.summaries.find(s => s.id === real.id).total, 10)
+    assert.equal(reopened.summaries.find(s => s.id === real.id).total, 11)
     assert.ok(reopened.flow.steps.every(s => s.status === 'done'))
     assert.deepEqual(errors, [])
     console.log('Dialogs OK', profile, existsSync(path.join(profile, 'studio.sqlite')))

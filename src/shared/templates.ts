@@ -3,7 +3,7 @@ import type { Blueprint, Kind, Skill, Workflow, TemplateInfo } from './types.ts'
 
 export const defaultId = 'four-steps'
 export const blankId = 'blank'
-export const uniqueKinds: Kind[] = ['plan', 'spec', 'sign', 'accept']
+export const uniqueKinds: Kind[] = ['repository', 'plan', 'spec', 'sign', 'accept']
 export const builtin = (id: string) => (id === defaultId ? fourSteps() : id === blankId ? blank() : undefined)
 
 export function blank(): Blueprint {
@@ -28,16 +28,17 @@ export function fourSteps(): Blueprint {
   return {
     format: 'tandem/v1',
     name: '四步开发法',
-    description: '双向提问、签署 Spec、拆分任务，按测试、实现和审查逐项交付。',
+    description: '研读资料和仓库，双向提问后选择交付文档，签署后再拆分开发任务。',
     stages: [...phases],
     taskPhase: 2,
     steps: [
       item('read', 'AI 研读文档', 0, [], 'domain-modeling'),
       item('meeting', '产品会议笔记', 0, []),
-      item('ask', 'AI 向我提问', 0, ['read', 'meeting'], 'grill-with-docs'),
+      item('repository', '代码仓库', 0, [], 'codebase-design'),
+      item('ask', 'AI 向我提问', 0, ['read', 'meeting', 'repository'], 'grill-with-docs'),
       item('challenge', '我反问 AI', 0, ['ask'], 'grilling'),
       item('spec', '编写 Spec', 1, ['challenge'], 'to-spec'),
-      item('sign', '确认 Spec', 1, ['spec']),
+      item('sign', '确认需求文档', 1, ['spec']),
       item('plan', '开始实施', 1, ['sign'], 'to-tickets'),
       item('verify', '集成验证', 3, ['plan'], 'tdd'),
       item('accept', '交付验收', 3, ['verify'], 'handoff'),
@@ -66,6 +67,7 @@ export function parseTemplate(raw: unknown): Blueprint {
   if (graph.taskPhase !== undefined && graph.taskPhase >= graph.stages.length) throw Error('任务阶段不存在')
   const ids = new Map<string, Blueprint['steps'][number]>()
   for (const s of graph.steps) {
+    if (s.kind === 'document') throw Error('附加文档由需求确认生成，不能直接导入')
     if (ids.has(s.id)) throw Error('节点编号重复')
     if (
       /^(?:future|root|portal|heading\d+|mid\d+|constructor|prototype|toString|valueOf|__.*)$/i.test(s.id) ||
@@ -121,16 +123,28 @@ export function collapseTasks(w: Workflow) {
       return { ...s, deps, inputs: Object.keys(inputs).length ? inputs : undefined }
     })
 }
+// Extra repositories and requested deliverables belong to a single demand. Retain their
+// reusable anchors, never the private paths, selected documents or synthetic edges.
+function reusableNodes(w: Workflow) {
+  const runtime = new Set(w.steps.filter(s => s.document || s.extraRoot).map(s => s.id))
+  return collapseTasks(w)
+    .filter(s => !runtime.has(s.id))
+    .map(s => {
+      const deps = s.deps.filter(d => !runtime.has(d))
+      const inputs =
+        s.inputs && Object.fromEntries(Object.entries(s.inputs).filter(([id]) => deps.includes(id)))
+      return { ...s, deps, inputs: Object.keys(inputs ?? {}).length ? inputs : undefined }
+    })
+}
 export function capture(w: Workflow, name: string, description: string): Blueprint {
   if (w.chat) throw Error('独立对话不能保存为流程编排。请打开一个需求或草稿。')
   return parseTemplate({
     format: 'tandem/v1',
     name,
     description,
-    agent: w.agent,
     stages: w.stages ?? [...phases],
     taskPhase: w.taskPhase ?? (w.stages ? undefined : 2),
-    steps: collapseTasks(w).map(
+    steps: reusableNodes(w).map(
       ({
         id,
         kind,
@@ -144,6 +158,7 @@ export function capture(w: Workflow, name: string, description: string): Bluepri
         write,
         materials,
         bot,
+        sandbox,
         agent,
         model,
         position,
@@ -161,6 +176,7 @@ export function capture(w: Workflow, name: string, description: string): Bluepri
         write,
         materials,
         bot,
+        sandbox,
         agent,
         model,
         position,

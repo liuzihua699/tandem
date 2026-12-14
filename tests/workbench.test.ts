@@ -92,7 +92,8 @@ test('内置 Bot 按职责选择，分配后冻结副本并在编排中保留，
   assert.doesNotMatch(JSON.stringify(template), /secret-user-question|private-result|本次的验收要求/)
   change(w, { type: 'assign', id: 'read', agent: 'codex' })
   assert.equal(botOf(read).name, builtins.analysis.name)
-  assert.equal(effectiveModel('codex', read, 'default'), 'default')
+  assert.equal(effectiveModel('codex', read, 'subsequent-default'), '')
+  assert.equal(read.bot?.agent, 'codex')
   assert.deepEqual(node(fresh, 'read').bot, cr)
 })
 test('任务分工优先于单项 Bot。复核与验收只获得任务字段，不传其他角色的私有指令', () => {

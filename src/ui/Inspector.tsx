@@ -1,3 +1,5 @@
+import { DocumentsBar } from './Documents'
+import { confirmsDocuments, workspaceOf } from '../shared/workflow'
 import { useState, useEffect, useRef } from 'react'
 import {
   ArrowUp,
@@ -80,7 +82,21 @@ export function useDraft(key: string, value = '') {
   return [text, update] as const
 }
 export function Inspector() {
-  const { flow: w, tab, changeTab, selected: s, setPanel, setWide, wide, open, runs, runId } = useStudio()
+  const {
+    flow: w,
+    tab,
+    changeTab,
+    selected: s,
+    setPanel,
+    setWide,
+    wide,
+    open,
+    runs,
+    runId,
+    settings,
+  } = useStudio()
+  const boxId = s.bot?.sandbox ?? s.sandbox
+  const box = settings.sandboxes.find(v => v.id === boxId)
   const list = runs.filter(r => ownsRun(s, r))
   const activeRun = list.find(r => r.id === runId) || list[0]
   const [lastTrace, setLast] = useState<Trace>()
@@ -106,7 +122,11 @@ export function Inspector() {
           <div className="node-caption">
             <StateTag w={w} s={s} plain />
             <span>·</span>
-            {s.skill ? (
+            {boxId ? (
+              <button title="查看沙箱设置" onClick={() => open({ name: 'settings', tab: 'sandboxes' })}>
+                {'沙箱 · ' + (box?.name || '不可用')}
+              </button>
+            ) : s.skill ? (
               <button title="查看内置技能" onClick={() => open({ name: 'skills', skill: s.skill })}>
                 Matt / {s.skill}
               </button>
@@ -263,17 +283,20 @@ function GitSummary() {
   return <Braces size={17} />
 }
 const intro: Record<string, string> = {
-  read: '我会先读导入的文档和工程，整理理解、假设与疑点。此时我看不到你的会议笔记。',
+  repository: '我会只读分析这一份仓库，列出和需求相关的模块、调用链与测试，并把结论交给提问节点。',
+  document: '将依据主 Spec 独立起草这份文档，确认后交给统一签署节点。',
+  read: '我会先读导入的文档，整理理解、假设与疑点。此时我看不到你的会议笔记。',
   meeting: '这是你的记录区。可以请 Agent 帮忙梳理，再到「产出」里保存你确认的版本。',
   ask: '我会结合文档和会议笔记，每次问一个需要你决定的问题，并给出建议和理由。',
   challenge: '轮到你出题了。挑一个你和产品经理讨论过的例外，先别说答案，看看 AI 怎么推演。',
   spec: '把两轮问答整理成可审阅的规格，反问过的场景会写入验收条件。',
   plan: '按可独立验证的行为拆分任务，明确验收条件和依赖关系。确认后可在画布逐项执行。',
-  sign: '可以先请 Agent 指出 Spec 的遗漏和矛盾，再由你在「产出」中确认。',
+  sign: '可以先请 Agent 对照检查 Spec 和配套文档，再由你在「产出」中确认。',
   accept: '对照签署版 Spec 和集成结果验证实际行为。人工签收在「产出」中完成。',
 }
 export function Chat() {
   const { flow: w, selected: s, open, changeTab, exec, act, advance } = useStudio()
+  const selectedModel = s.bot?.model ?? s.model
   const [text, setText] = useDraft(draftKey(w.id, s.instanceId || s.id))
   const [submitting, setSubmitting] = useState(false)
   const area = useRef<HTMLTextAreaElement>(null)
@@ -287,6 +310,8 @@ export function Chat() {
   const previous = valid.filter(m => m.role === 'human').at(-1)
   const launchLabel: Record<string, string> = {
     read: '开始研读',
+    repository: '研读仓库',
+    document: '生成文档',
     ask: '开始提问',
     spec: '生成 Spec',
     plan: '生成任务清单',
@@ -294,7 +319,7 @@ export function Chat() {
     test: '编写测试',
     build: '开始实现',
     verify: '运行验证',
-    sign: '检查 Spec',
+    sign: '检查需求文档',
     accept: '核对交付证据',
   }
   const placeholder =
@@ -331,6 +356,7 @@ export function Chat() {
     }
   }
   async function finish() {
+    if (confirmsDocuments(w, s)) return open({ name: 'documents', confirmId: s.id })
     const updated = await act({ type: 'approve', id: s.id })
     advance(updated, s.id)
   }
@@ -344,6 +370,22 @@ export function Chat() {
   return (
     <>
       <div ref={history} className="chat-body">
+        {s.kind === 'repository' && !w.demo && (
+          <div className="documents-bar">
+            <b>只读仓库</b>
+            <p className="path">{workspaceOf(w, s)}</p>
+            <button className="text-action" onClick={() => open({ name: 'project' })}>
+              管理代码仓库
+            </button>
+          </div>
+        )}
+        {s.document && (
+          <div className="ticket-intro">
+            <b>{s.document.name}</b>
+            <p>{s.document.brief}</p>
+          </div>
+        )}
+        {['spec', 'sign'].includes(s.kind) && <DocumentsBar step={s} />}
         {s.merge && (
           <Button className="soft fill" onClick={() => changeTab('output')}>
             核对隔离区差异
@@ -426,10 +468,10 @@ export function Chat() {
             </div>
           </div>
         )}
-        {s.status === 'waiting' && ['plan', 'spec'].includes(s.kind) && (
+        {s.status === 'waiting' && ['plan', 'document', 'spec'].includes(s.kind) && (
           <Button className="soft fill" onClick={() => changeTab('output')}>
             <FileText size={15} />
-            {s.kind === 'spec' ? '审阅 Spec' : '审阅任务清单'}
+            {s.kind === 'document' ? '审阅文档' : s.kind === 'spec' ? '审阅 Spec' : '审阅任务清单'}
             <ChevronRight size={14} />
           </Button>
         )}
@@ -475,8 +517,14 @@ export function Chat() {
                 onClick={() => open({ name: 'assign', id: s.id })}
               >
                 <AgentIcon agent={agent} />
-                <span className="ellipsis">
+                <span
+                  className="ellipsis"
+                  title={[botOf(s).name, names[agent], !w.demo && (selectedModel || 'CLI 默认模型')]
+                    .filter(Boolean)
+                    .join(' · ')}
+                >
                   {botOf(s).name} · {names[agent]}
+                  {!w.demo && selectedModel ? ' / ' + selectedModel : ''}
                 </span>
                 <ChevronDown size={13} />
               </button>

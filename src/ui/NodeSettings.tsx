@@ -16,8 +16,13 @@ function title(w: Workflow, n: Step) {
   return (t ? t.id + ' · ' + t.title + ' / ' : '') + n.title
 }
 export function Assign({ s }: { s: Step }) {
-  const { flow: w, open, act, toast } = useStudio()
-  const [choice, setChoice] = useState<Binding>({ agent: s.agent, model: s.model, bot: s.bot })
+  const { flow: w, open, act, toast, settings } = useStudio()
+  const [choice, setChoice] = useState<Binding>({
+    agent: s.agent,
+    model: s.model,
+    bot: s.bot,
+    sandbox: s.sandbox,
+  })
   const { agent, model = '', bot } = choice
   const [batch, all] = useState(false)
   const peers = s.ticket
@@ -25,7 +30,7 @@ export function Assign({ s }: { s: Step }) {
         .length
     : 0
   const close = () => open(null)
-  const active = agent || w.agent
+  const active = agent || settings.defaultAgent
   async function save() {
     await act({
       type: 'assign',
@@ -33,6 +38,7 @@ export function Assign({ s }: { s: Step }) {
       bot,
       agent,
       model: model.trim(),
+      sandbox: choice.sandbox,
       sameKind: batch,
     })
     close()
@@ -96,6 +102,8 @@ const kindNames: Record<Kind, string> = {
   custom: 'AI 任务',
   manual: '人工确认',
   read: '文档研读',
+  repository: '代码仓库',
+  document: '需求文档',
   meeting: '会议笔记',
   ask: 'AI 向我提问',
   challenge: '我反问 AI',
@@ -110,6 +118,7 @@ const kindNames: Record<Kind, string> = {
 }
 const defaults: Partial<Record<Kind, Skill>> = {
   read: 'domain-modeling',
+  repository: 'codebase-design',
   ask: 'grill-with-docs',
   challenge: 'grilling',
   spec: 'to-spec',
@@ -121,7 +130,7 @@ const defaults: Partial<Record<Kind, Skill>> = {
   accept: 'handoff',
 }
 export function Edit({ s, initial }: { s?: Step; initial?: number }) {
-  const { flow: w, phase, selected, act, open, confirm, toast, advance } = useStudio()
+  const { flow: w, phase, selected, settings, act, open, confirm, toast, advance } = useStudio()
   const phases = stagesOf(w)
   const [p, setP] = useState<Phase>(s?.phase ?? initial ?? (phase === 'all' ? selected.phase : phase))
   const [name, label] = useState(s?.title || '')
@@ -130,11 +139,22 @@ export function Edit({ s, initial }: { s?: Step; initial?: number }) {
   const [roles, setRoles] = useState(s?.roles ?? {})
   const [scope, setScope] = useState(s?.materials === undefined ? 'default' : s.materials ? 'all' : 'none')
   const [after, attach] = useState(
-    !s && selected.id && (selected.phase === p || phase === 'all') ? selected.id : '',
+    !s &&
+      !selected.extraRoot &&
+      !selected.document &&
+      selected.id &&
+      (selected.phase === p || phase === 'all')
+      ? selected.id
+      : '',
   )
   const [prompt, type] = useState(s?.prompt || '')
   const [skill, use] = useState<Skill | undefined>(s?.skill)
-  const [newChoice, changeChoice] = useState<Binding>({ agent: s?.agent, model: s?.model, bot: s?.bot })
+  const [newChoice, changeChoice] = useState<Binding>({
+    agent: s?.agent,
+    model: s?.model,
+    bot: s?.bot,
+    sandbox: s?.sandbox,
+  })
   const { agent, model = '', bot } = newChoice
   const [write, allow] = useState(!!s?.write)
   const [reuse, reconnect] = useState(true)
@@ -153,7 +173,7 @@ export function Edit({ s, initial }: { s?: Step; initial?: number }) {
       (s.phase !== p && w.materials.some(m => m.phase === s.phase || m.phase === p)))
   const hasChild = !!s && w.steps.some(n => n.deps.includes(s.id))
   const special = !['manual', 'custom'].includes(kind)
-  const active = agent ?? w.agent
+  const active = agent ?? settings.defaultAgent
   const dependents = s ? invalidated(w, s.id) : []
   async function save() {
     const fields = {
@@ -189,6 +209,7 @@ export function Edit({ s, initial }: { s?: Step; initial?: number }) {
         type: 'add',
         ...fields,
         after: after || undefined,
+        sandbox: newChoice.sandbox,
         kind,
         materials: materialFlag,
         bot,
@@ -233,7 +254,7 @@ export function Edit({ s, initial }: { s?: Step; initial?: number }) {
       onClose={close}
       footer={
         <>
-          {s && !s.ticket && (
+          {s && !s.ticket && !s.extraRoot && !s.document && (
             <Button className="subtle danger-link" disabled={s.status === 'running'} onClick={remove}>
               <Trash2 size={14} />
               移除节点
@@ -258,6 +279,7 @@ export function Edit({ s, initial }: { s?: Step; initial?: number }) {
             <input
               autoFocus={!s}
               maxLength={90}
+              disabled={!!s?.document}
               value={name}
               onChange={e => label(e.target.value)}
               placeholder="例如，复核接口兼容性"
@@ -272,6 +294,7 @@ export function Edit({ s, initial }: { s?: Step; initial?: number }) {
               onChange={e => chooseKind(e.target.value as Kind)}
             >
               {kinds
+                .filter(k => k !== 'document' || s?.kind === 'document')
                 .filter(k => !s || k === s.kind || ['custom', 'manual'].includes(k))
                 .map(k => (
                   <option
@@ -288,7 +311,12 @@ export function Edit({ s, initial }: { s?: Step; initial?: number }) {
         <div className="field-grid">
           <label>
             所属阶段
-            <Select aria-label="所属阶段" value={p} onChange={e => setP(Number(e.target.value))}>
+            <Select
+              disabled={!!s?.document || !!s?.extraRoot}
+              aria-label="所属阶段"
+              value={p}
+              onChange={e => setP(Number(e.target.value))}
+            >
               {phases.map((v, i) => (
                 <option key={i} value={i}>
                   {v}
@@ -310,11 +338,13 @@ export function Edit({ s, initial }: { s?: Step; initial?: number }) {
               前置节点
               <Select aria-label="前置节点" value={after} onChange={e => attach(e.target.value)}>
                 <option value="">无前置 · 独立开始</option>
-                {w.steps.map(n => (
-                  <option key={n.id} value={n.id}>
-                    {phases[n.phase]} / {title(w, n)}
-                  </option>
-                ))}
+                {w.steps
+                  .filter(n => !n.extraRoot && !n.document)
+                  .map(n => (
+                    <option key={n.id} value={n.id}>
+                      {phases[n.phase]} / {title(w, n)}
+                    </option>
+                  ))}
               </Select>
             </label>
           )}

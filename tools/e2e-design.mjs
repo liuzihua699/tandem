@@ -1,4 +1,4 @@
-import { enterProject } from './desktop.mjs'
+import { captureHidden, enterProject } from './desktop.mjs'
 import { _electron as electron } from 'playwright'
 import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
 import { resolve, join } from 'node:path'
@@ -41,7 +41,7 @@ const wait = async fn => {
 }
 const shot = async name => {
   await p.waitForTimeout(450)
-  await p.screenshot({ path: resolve('artifacts', name + '.png'), scale: 'css' })
+  await captureHidden(app, resolve('artifacts', name + '.png'))
 }
 const stage = async label => p.locator('button.stage').filter({ hasText: label }).click()
 const tab = name => p.locator('.tab').filter({ hasText: name }).click()
@@ -79,7 +79,12 @@ try {
   await p.locator('.preset').filter({ hasText: '空白画布' }).click()
   await p.getByPlaceholder('例如，报销单多级审批').fill('发布前复核')
   await shot('30-new')
-  await click('仅编排草稿')
+  assert.equal(await button('仅编排草稿').count(), 0)
+  await click('取消', p.locator('dialog'))
+  await p.locator('[title="工作台设置"]').click()
+  await click('流程编排', p.locator('.choice-list'))
+  await p.locator('.choice').filter({ hasText: '空白画布' }).click()
+  await click('在画布编辑副本')
   await p.locator('.blank-stage').waitFor()
   assert.equal((await flow()).steps.length, 0)
   assert.ok(!/NaN/.test(await p.locator('body').innerText()))
@@ -192,8 +197,8 @@ try {
   await p.locator('[data-id="meeting"]').dblclick()
   await click('移除节点')
   await click('移除')
-  await wait(async () => (await flow()).steps.length === 8)
-  assert.deepEqual((await flow()).steps.find(n => n.id === 'ask').deps, ['read'])
+  await wait(async () => (await flow()).steps.length === 9)
+  assert.deepEqual((await flow()).steps.find(n => n.id === 'ask').deps, ['read', 'repository'])
   await p.locator('[data-id="meeting"]').waitFor({ state: 'detached' })
   await p.locator('[data-id="ask"]').waitFor()
   await p.locator('[data-id="read"]').dblclick()
@@ -201,11 +206,16 @@ try {
   await click('移除')
   await p.locator('[data-id="read"]').waitFor({ state: 'detached' })
   await p.locator('[data-id="ask"]').waitFor()
-  assert.deepEqual((await flow()).steps.find(n => n.id === 'ask').deps, [])
-  assert.equal((await invoke('template', { id: 'four-steps' })).steps.length, 9)
-  assert.equal((await invoke('boot', { flow: original.id })).flow.steps.length, 9)
+  assert.deepEqual((await flow()).steps.find(n => n.id === 'ask').deps, ['repository'])
+  assert.equal((await invoke('template', { id: 'four-steps' })).steps.length, 10)
+  assert.equal((await invoke('boot', { flow: original.id })).flow.steps.length, 10)
   await click('新建需求')
-  await click('并行交付演练', p.locator('dialog'))
+  assert.equal(await p.locator('dialog').getByText('并行交付演练').count(), 0)
+  assert.equal(await p.locator('dialog').getByText('仅编排草稿').count(), 0)
+  await click('取消', p.locator('dialog'))
+  const parallel = await invoke('example', { scenario: 'parallel' })
+  await p.reload()
+  await enterProject(p, parallel)
   await p.locator('.task-node').first().waitFor()
   assert.equal(await p.locator('.task-node').count(), 3)
   assert.equal((await flow()).demoScenario, 'parallel')

@@ -1,4 +1,4 @@
-import { enterProject } from './desktop.mjs'
+import { captureHidden, enterProject } from './desktop.mjs'
 import { _electron as electron } from 'playwright'
 import { resolve, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -130,6 +130,7 @@ try {
   await wait(async () => (await step('read')).status === 'cancelled', 5000)
   assert.equal((await invoke('runInfo', { id: slow })).status, 'cancelled')
   await run('read')
+  await run('repository')
   await run('ask')
   await act({ type: 'assign', id: 'ask', agent: 'claude' })
   const turn = await run('ask', '零不通过')
@@ -207,7 +208,7 @@ try {
   await approve('accept')
   assert.equal((await step('accept')).status, 'done')
   await p.waitForTimeout(250)
-  await p.screenshot({ path: resolve('artifacts/14-fixture-events.png'), scale: 'css' })
+  await captureHidden(app, resolve('artifacts/14-fixture-events.png'))
   await act({ type: 'reopen', id: 'plan' })
   await act({ type: 'plan', tickets: [{ ...tickets[0], title: '相同编号的新版任务' }] })
   assert.ok((await state()).flow.archived.some(s => s.id === 'T1-build'))
@@ -291,7 +292,7 @@ try {
   await p.getByLabel('要求工具结果', { exact: true }).check()
   await p.getByLabel('自动返修', { exact: true }).selectOption('1')
   await p.waitForTimeout(420)
-  await p.screenshot({ path: resolve('artifacts/20-parallel-plan.png'), scale: 'css' })
+  await captureHidden(app, resolve('artifacts/20-parallel-plan.png'))
   await p.locator('.role-picker summary').click()
   await p.getByLabel('审查与复核 Bot', { exact: true }).selectOption('api-reviewer')
   assert.equal(await p.getByLabel('审查与复核执行器', { exact: true }).inputValue(), 'dsh')
@@ -304,7 +305,7 @@ try {
   assert.equal(await p.getByLabel('实现与自测模型', { exact: true }).inputValue(), 'sonnet')
   await p.locator('details.role-picker').evaluate(e => e.scrollIntoView({ block: 'center' }))
   await p.waitForTimeout(220)
-  await p.screenshot({ path: resolve('artifacts/24-roles.png'), scale: 'css' })
+  await captureHidden(app, resolve('artifacts/24-roles.png'))
   await click('确认并生成节点')
   await p.locator('[data-id="API-test"]').waitFor()
   assert.equal((await step('DB-build')).agent, 'claude')
@@ -320,7 +321,7 @@ try {
   await click('授权并继续')
   await wait(async () => (await state()).flow.steps.filter(s => s.status === 'running').length === 2, 10000)
   await p.waitForTimeout(400)
-  await p.screenshot({ path: resolve('artifacts/21-parallel.png'), scale: 'css' })
+  await captureHidden(app, resolve('artifacts/21-parallel.png'))
   await wait(async () => !(await state()).flow.auto, 65000)
   const multi = await state()
   const failedTasks = multi.flow.steps.filter(s => s.status === 'error')
@@ -358,7 +359,7 @@ try {
       await p.locator('.warning-block').filter({ hasText: '文件冲突 · 主工程' }).waitFor()
       await p.locator('.toast').waitFor({ state: 'hidden' })
       assert.ok(await p.locator('.bottom-actions .primary').isDisabled())
-      await p.screenshot({ path: resolve('artifacts/25-conflict.png'), scale: 'css' })
+      await captureHidden(app, resolve('artifacts/25-conflict.png'))
       assert.equal(readFileSync(join(parallel, 'schema.cjs'), 'utf8'), manual)
       const oldSpace = (await step('DB-merge')).space
       await click('基于主工程重做此项')
@@ -377,7 +378,7 @@ try {
     assert.ok((await p.locator('.merge-patch').textContent()).includes(filename))
     if (code === 'API') {
       await p.waitForTimeout(180)
-      await p.screenshot({ path: resolve('artifacts/22-merge.png'), scale: 'css' })
+      await captureHidden(app, resolve('artifacts/22-merge.png'))
     }
     await p.locator('.bottom-actions .primary').click()
     await click('确认合入')
@@ -400,7 +401,7 @@ try {
   await p.locator('.toast').waitFor({ state: 'hidden' })
   assert.equal(await p.locator('.clause-links').count(), 2)
   assert.equal(await p.locator('.delivery .stage-summary').count(), 3)
-  await p.screenshot({ path: resolve('artifacts/23-delivery.png'), scale: 'css' })
+  await captureHidden(app, resolve('artifacts/23-delivery.png'))
   await invoke('export', { history: false })
   const record = readFileSync(out, 'utf8')
   for (const part of [
@@ -442,7 +443,7 @@ try {
         .catch(() => '')
     ).slice(-600),
   )
-  await p.screenshot({ path: resolve('artifacts/failed-repo.png'), scale: 'css' }).catch(() => {})
+  await captureHidden(app, resolve('artifacts/failed-repo.png')).catch(() => {})
   if (id) await p.evaluate(flow => window.tandem.invoke({ cmd: 'stop', flow }), id).catch(() => {})
   throw err
 } finally {

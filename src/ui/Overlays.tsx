@@ -7,6 +7,7 @@ import { ownsRun, stagesOf } from '../shared/workflow'
 import type { Run } from '../shared/types'
 import type { Overlay } from './ui'
 import { useStudio, when, clock, Button, Modal, StateTag, Glyph, Empty, api } from './ui'
+import { DocumentPicker } from './Documents'
 import { Plan } from './Plan'
 import { SettingsPanel, SkillBrowser } from './Settings'
 import { Assign, Edit, Dependencies, Feedback } from './NodeSettings'
@@ -16,8 +17,10 @@ export function Overlays({ mode }: { mode: Overlay }) {
   const { flow: w, selected } = useStudio()
   const s = 'id' in mode && mode.id ? w.steps.find(s => s.id === mode.id) || selected : selected
   switch (mode.name) {
+    case 'documents':
+      return <DocumentPicker confirmId={mode.confirmId} />
     case 'new':
-      return <NewFlow agent={mode.agent} template={mode.template} />
+      return <NewFlow template={mode.template} />
     case 'templates':
       return <Templates initial={mode.id} />
     case 'saveTemplate':
@@ -216,12 +219,12 @@ function Help() {
     [
       '01',
       '工作台与需求',
-      '在工作台筛选待办或置顶需求。点击左侧需求查看流程、资料与产出。「设置 → 流程编排」可以编辑内置模板的副本，新建需求时套用。',
+      '新建需求时选择主项目和附加仓库，添加文件、网址或粘贴正文。每个仓库单独研读。进入需求后可为不同节点指定 Bot。「设置 → 流程编排」可以编辑内置模板的副本。',
     ],
     [
       '02',
-      '规格与计划',
-      '四步开发法从独立研读和产品会议开始。AI 先问，你再反问。签署 Spec 后点击「开始实施」，核对条款、依赖和分工。',
+      '需求拆分',
+      '研读与会议结论汇合后，AI 先问，你再反问。完成反问时选择文档。确认主 Spec 后可并行编写、分别审阅，统一签署后点击「开始实施」。',
     ],
     [
       '03',
@@ -263,7 +266,8 @@ function Help() {
         <h3>执行器、Bot 与独立对话</h3>
         <p>
           从「设置」选择 Agent，可检测、下载安装和登录。将 Agent 与模型保存为执行器方案，再给 Bot
-          设定角色、指令或 Matt 技能。「新对话」可直接和 Agent 或 Bot 沟通，拥有独立历史，不会推进需求。
+          设定角色、指令和运行环境。「设置 → Agent 沙箱」提供独立安装、技能选择和 Codex MCP
+          配置。沙箱使用当前账户运行。「新对话」可直接和 Agent 或 Bot 沟通，不会推进需求。
         </p>
         <h3>阶段交付与协作</h3>
         <p>

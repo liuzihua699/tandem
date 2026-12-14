@@ -47,7 +47,7 @@ export function DirectChat({ fresh, initial }: { fresh: boolean; initial?: ChatI
   const s = fresh ? undefined : w.steps[0]
   const [choice, update] = useState<Binding>(
     s
-      ? { bot: s.bot, agent: s.agent || w.agent, model: s.model }
+      ? { bot: s.bot, agent: s.agent || settings.defaultAgent, model: s.model, sandbox: s.sandbox }
       : initial || { agent: settings.defaultAgent },
   )
   const [root, folder] = useState(s ? (w.chat?.bound ? w.root : '') : initial?.root || '')
@@ -64,11 +64,12 @@ export function DirectChat({ fresh, initial }: { fresh: boolean; initial?: ChatI
   const input = useRef<HTMLTextAreaElement>(null)
   const sticky = useRef(true)
   const agent = choice.bot?.agent || choice.agent || settings.defaultAgent
-  const model = choice.bot?.model || choice.model || settings.agents[agent].model
+  const box = choice.bot?.sandbox ?? choice.sandbox
+  const model = choice.bot?.model ?? choice.model ?? (box ? '' : settings.agents[agent].model)
   const running = s?.status === 'running'
   const latest = runs.find(r => r.id === runId) ?? runs[0]
   const msgs = s?.messages.filter(m => m.role !== 'notice') || []
-  const unavailable = !!probes[agent] && !probes[agent]?.ok
+  const unavailable = !box && !!probes[agent] && !probes[agent]?.ok
   const errored = s?.status === 'error' || s?.status === 'cancelled'
   useEffect(() => {
     trace(undefined)
@@ -141,7 +142,7 @@ export function DirectChat({ fresh, initial }: { fresh: boolean; initial?: ChatI
           await api({
             cmd: 'change',
             flow: w.id,
-            data: { type: 'assign', id: s.id, bot: choice.bot, agent, model: choice.model },
+            data: { type: 'assign', id: s.id, bot: choice.bot, agent, model: choice.model, sandbox: box },
           })
           await sync()
         }
@@ -385,6 +386,7 @@ export function DirectChat({ fresh, initial }: { fresh: boolean; initial?: ChatI
                   {name}
                   {choice.bot ? ' · ' + names[agent] : ''}
                   {model ? ' / ' + model : ''}
+                  {box && ' · 沙箱 ' + (settings.sandboxes.find(b => b.id === box)?.name ?? '不可用')}
                 </span>
                 <ChevronDown size={13} />
               </button>

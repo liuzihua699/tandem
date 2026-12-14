@@ -4,7 +4,7 @@ import { names } from './types.ts'
 function preset(id: string, name: string, role: string, instructions: string): Bot {
   return { id: 'builtin-' + id, name, role, instructions }
 }
-// Presets deliberately inherit the selected workspace CLI. Existing assignments keep their provider.
+// Role definitions become concrete Bot snapshots before a task is scheduled.
 export const builtins = {
   analysis: preset(
     'analysis',
@@ -48,6 +48,8 @@ export const builtins = {
 export const botList = Object.values(builtins)
 const byKind: Partial<Record<Kind, Bot>> = {
   read: builtins.analysis,
+  repository: builtins.analysis,
+  document: builtins.spec,
   ask: builtins.analysis,
   challenge: builtins.analysis,
   spec: builtins.spec,
@@ -73,22 +75,55 @@ export function standardBot(s: Pick<Step, 'kind' | 'skill'>): Bot {
 export function botOf(s: Step) {
   return s.bot ?? standardBot(s)
 }
-export const allBots = (settings: Settings) => [...settings.bots, ...botList]
-export function assignment(b: Bot | undefined, agent?: Agent, model?: string) {
+export const isBuiltin = (b: Bot) => botList.some(p => p.id === b.id)
+export function resolvedBot(settings: Settings, b: Bot) {
+  const agent = b.agent ?? settings.defaultAgent
+  return { ...b, agent, model: b.model ?? (b.sandbox ? '' : settings.agents[agent].model) }
+}
+export const builtinBots = (settings: Settings) =>
+  botList.map(b => resolvedBot(settings, settings.bots.find(v => v.id === b.id) ?? b))
+export const allBots = (settings: Settings) => [
+  ...settings.bots.filter(b => !isBuiltin(b)).map(b => resolvedBot(settings, b)),
+  ...builtinBots(settings),
+]
+export function assignment(b: Bot | undefined, agent?: Agent, model?: string, sandbox?: string) {
   const provider = b?.agent ?? agent
-  return { bot: b ? { ...b } : undefined, agent: provider, model: b?.model || model || undefined }
+  const box = b ? b.sandbox : sandbox
+  const selected = b?.model ?? (b?.agent && agent && b.agent !== agent ? undefined : model)
+  return {
+    bot: b ? { ...b, agent: provider, model: selected } : undefined,
+    agent: provider,
+    model: selected,
+    sandbox: box,
+  }
+}
+type Choice = { bot?: Bot; agent?: Agent; model?: string; sandbox?: string }
+export function bindNode(s: Step, settings: Settings, choice: Choice = s, legacy?: Agent) {
+  if (s.merge) return
+  const role = standardBot(s)
+  const fromLibrary = settings.bots.find(b => b.id === role.id) ?? role
+  const override = !!(choice.agent || choice.sandbox || legacy || choice.model)
+  const selected = choice.bot
+    ? assignment(choice.bot, choice.agent ?? legacy, choice.model).bot!
+    : override
+      ? { ...role, agent: choice.agent ?? legacy, model: choice.model, sandbox: choice.sandbox }
+      : fromLibrary
+  Object.assign(s, assignment(resolvedBot(settings, selected)))
 }
 export function botOwner(w: Workflow, s: Step) {
   const bot = botOf(s)
-  const agent = bot.agent ?? s.agent ?? w.agent
+  const agent = bot.agent ?? s.agent ?? w.agent ?? 'codex'
   const model = bot.model || s.model
-  return [bot.name, bot.profile, names[agent], model].filter(Boolean).join(' · ')
+  return [bot.name, bot.profile, names[agent], bot.sandbox && '独立沙箱', model || 'CLI 默认模型']
+    .filter(Boolean)
+    .join(' · ')
 }
 export function botSummary(s: Step) {
   const { id, name, role, profile } = botOf(s)
   return { id, name, role, profile }
 }
-export const profileName = (p: Profile) => p.name + ' · ' + names[p.agent] + (p.model ? ' / ' + p.model : '')
+export const profileName = (p: Profile) =>
+  p.name + ' · ' + names[p.agent] + (p.sandbox ? ' · 沙箱' : '') + ' / ' + (p.model || 'CLI 默认')
 export function persona(s: Step) {
   const bot = botOf(s)
   return [

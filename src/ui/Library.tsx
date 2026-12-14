@@ -11,8 +11,8 @@ import {
 } from 'lucide-react'
 import { names, skills, botSchema, profileSchema } from '../shared/types'
 import type { Agent, Bot, Settings, Profile, Skill } from '../shared/types'
-import { botList, profileName } from '../shared/bots'
-import { BindingFields, AgentSelect, ModelField } from './Agents'
+import { botList, builtinBots, isBuiltin, profileName } from '../shared/bots'
+import { BindingFields, AgentSelect, ModelField, SandboxSelect } from './Agents'
 import { Button, IconButton, Select, AgentIcon, useStudio } from './ui'
 
 type Save = (next: Settings) => Promise<void>
@@ -32,12 +32,20 @@ export function BotLibrary({ value, save, draft, edit, configure }: Props<Bot>) 
   const { confirm, newChat, toast } = useStudio()
   const [busy, wait] = useState(false)
   const list = value.bots
-  const exists = list.some(b => b.id === draft?.id)
+  const custom = list.filter(b => !isBuiltin(b))
+  const exists = list.some(b => b.id === draft?.id) || (!!draft && isBuiltin(draft))
   function create(b?: Bot) {
     edit(
       b
         ? { ...b, id: uuid(), agent: b.agent || value.defaultAgent, name: (b.name + ' 副本').slice(0, 90) }
-        : { name: '', id: uuid(), agent: value.defaultAgent, role: '', instructions: '' },
+        : {
+            name: '',
+            id: uuid(),
+            agent: value.defaultAgent,
+            model: value.agents[value.defaultAgent].model,
+            role: '',
+            instructions: '',
+          },
     )
   }
   async function store() {
@@ -45,6 +53,7 @@ export function BotLibrary({ value, save, draft, edit, configure }: Props<Bot>) 
     const parsed = botSchema.safeParse(draft)
     if (!parsed.success) return toast('请填写名称、角色和有效的执行参数。', true)
     const b = parsed.data
+    if (!b.agent) return toast('请给 Bot 指定 Agent', true)
     if ([...list, ...botList].some(x => x.id !== b.id && x.name.toLowerCase() === b.name.toLowerCase()))
       return toast('这个 Bot 名称已被使用，请换一个。', true)
     wait(true)
@@ -83,9 +92,16 @@ export function BotLibrary({ value, save, draft, edit, configure }: Props<Bot>) 
           </p>
           <div className="library-meta">
             <AgentIcon agent={a} size={13} />
-            {b.agent
-              ? [b.profile, names[a], b.model || value.agents[a].model].filter(Boolean).join(' · ')
-              : '跟随需求执行器'}
+            {[
+              b.profile,
+              names[a],
+              b.model || 'CLI 默认模型',
+              b.sandbox
+                ? '沙箱 · ' + (value.sandboxes.find(v => v.id === b.sandbox)?.name || '不可用')
+                : '常规',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
             {b.skill && <span>{b.skill}</span>}
           </div>
         </div>
@@ -98,6 +114,11 @@ export function BotLibrary({ value, save, draft, edit, configure }: Props<Bot>) 
         <IconButton title={'复制 ' + b.name} onClick={() => create(b)}>
           <Copy size={15} />
         </IconButton>
+        {fixed && (
+          <IconButton title={'编辑 ' + b.name} onClick={() => edit(b)}>
+            <Pencil size={15} />
+          </IconButton>
+        )}
         {!fixed && (
           <>
             <IconButton title={'编辑 ' + b.name} onClick={() => edit(b)}>
@@ -175,6 +196,7 @@ export function BotLibrary({ value, save, draft, edit, configure }: Props<Bot>) 
           附加 Matt 技能
           <Select
             aria-label="Bot 技能"
+            disabled={!!draft.sandbox}
             value={draft.skill || ''}
             onChange={e => edit({ ...draft, skill: (e.target.value || undefined) as Skill | undefined })}
           >
@@ -199,18 +221,18 @@ export function BotLibrary({ value, save, draft, edit, configure }: Props<Bot>) 
         </Button>
       </div>
       <p className="hint">
-        一个 Bot 有自己的角色、指令和执行器。不同节点只继承明确传入的上下文，复用同一个 Bot
-        也不会共享聊天记录。
+        节点由 Bot 执行。每个 Bot 绑定一个 Agent、模型及运行环境。不同节点只继承明确传入的上下文，复用同一个
+        Bot 也不会共享聊天记录。
       </p>
-      {!!list.length && (
+      {!!custom.length && (
         <div>
           <h4>我的 Bot</h4>
-          {list.map(b => item(b))}
+          {custom.map(b => item(b))}
         </div>
       )}
       <div>
-        <h4>内置角色 · 可复制后修改</h4>
-        {botList.map(b => item(b, true))}
+        <h4>内置 Bot · 编辑后用于新节点</h4>
+        {builtinBots(value).map(b => item(b, true))}
       </div>
     </>
   )
@@ -226,7 +248,9 @@ export function Profiles({ value, save, draft, edit, configure }: Props<Profile>
     const p = parsed.data
     if (list.some(x => x.id !== p.id && x.name.toLowerCase() === p.name.toLowerCase()))
       return toast('执行器名称已被使用。', true)
-    const linked = value.bots.filter(b => list.some(prev => prev.id === p.id && prev.name === b.profile))
+    const linked = value.bots.filter(b =>
+      b.profileId ? b.profileId === p.id : list.some(prev => prev.id === p.id && prev.name === b.profile),
+    )
     if (
       linked.length &&
       !(await confirm({
@@ -237,7 +261,9 @@ export function Profiles({ value, save, draft, edit, configure }: Props<Profile>
     )
       return
     const bots = value.bots.map(b =>
-      linked.includes(b) ? { ...b, agent: p.agent, model: p.model || undefined, profile: p.name } : b,
+      linked.includes(b)
+        ? { ...b, agent: p.agent, model: p.model, sandbox: p.sandbox, profileId: p.id, profile: p.name }
+        : b,
     )
     wait(true)
     try {
@@ -259,7 +285,11 @@ export function Profiles({ value, save, draft, edit, configure }: Props<Profile>
       await save({
         ...value,
         profiles: without(list, p.id),
-        bots: value.bots.map(b => (b.profile === p.name ? { ...b, profile: undefined } : b)),
+        bots: value.bots.map(b =>
+          (b.profileId ? b.profileId === p.id : b.profile === p.name)
+            ? { ...b, profile: undefined, profileId: undefined }
+            : b,
+        ),
       })
   }
   if (draft)
@@ -287,10 +317,16 @@ export function Profiles({ value, save, draft, edit, configure }: Props<Profile>
           <AgentSelect
             value={draft.agent}
             label="方案 Agent"
-            change={a => edit({ ...draft, agent: a!, model: '' })}
+            change={a => edit({ ...draft, agent: a!, sandbox: undefined, model: value.agents[a!].model })}
           />
         </label>
-        {probes[draft.agent] && !probes[draft.agent]?.ok && (
+        <SandboxSelect
+          lib={value}
+          agent={draft.agent}
+          value={draft.sandbox}
+          change={id => edit({ ...draft, sandbox: id, model: id ? '' : value.agents[draft.agent].model })}
+        />
+        {!draft.sandbox && probes[draft.agent] && !probes[draft.agent]?.ok && (
           <div>
             <button className="text-action" onClick={() => configure(draft.agent)}>
               下载与配置 {names[draft.agent]}
@@ -300,7 +336,8 @@ export function Profiles({ value, save, draft, edit, configure }: Props<Profile>
         <div className="field">
           <b>模型</b>
           <ModelField
-            key={draft.agent}
+            key={draft.agent + (draft.sandbox ?? '')}
+            sandbox={draft.sandbox}
             agent={draft.agent}
             label="方案模型"
             value={draft.model}
@@ -354,11 +391,14 @@ export function Profiles({ value, save, draft, edit, configure }: Props<Profile>
             </span>
             <div className="grow">
               <strong>{p.name}</strong>
-              <p className="ellipsis">{profileName(p).slice(p.name.length + 3)}</p>
+              <p className="ellipsis">
+                {profileName(p).slice(p.name.length + 3)}
+                {p.sandbox && ' · ' + (value.sandboxes.find(s => s.id === p.sandbox)?.name ?? '沙箱不可用')}
+              </p>
             </div>
             <IconButton
               title={'使用 ' + p.name + ' 对话'}
-              onClick={() => newChat({ root: '', agent: p.agent, model: p.model })}
+              onClick={() => newChat({ root: '', agent: p.agent, model: p.model, sandbox: p.sandbox })}
             >
               <MessageSquarePlus size={16} />
             </IconButton>

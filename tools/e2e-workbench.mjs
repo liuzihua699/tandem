@@ -1,3 +1,4 @@
+import { captureHidden } from './desktop.mjs'
 import { _electron as electron } from 'playwright'
 import { strict as assert } from 'node:assert'
 import { mkdirSync, mkdtempSync, copyFileSync, writeFileSync } from 'node:fs'
@@ -53,7 +54,7 @@ const resize = async (width, height) => {
   await app.evaluate(
     ({ BrowserWindow }, size) => {
       const win = BrowserWindow.getAllWindows()[0]
-      win.unmaximize()
+      if (win.isVisible()) throw Error('Expected a hidden window')
       win.setSize(...size)
     },
     [width, height],
@@ -62,7 +63,7 @@ const resize = async (width, height) => {
 }
 const shot = async name => {
   await p.waitForTimeout(340)
-  await p.screenshot({ path: resolve('artifacts/' + name + '.png'), scale: 'css' })
+  await captureHidden(app, resolve('artifacts/' + name + '.png'))
 }
 const input = () => p.locator('.direct-input textarea')
 const send = async text => {
@@ -135,7 +136,10 @@ try {
   for (const i of [1, 2, 4, 6, 9]) {
     const r = await finished(await run(ids[i], 'read', i === 9 ? '请返回错误' : '开始研读'))
     assert.equal(r.status, i === 9 ? 'error' : 'success', r.error)
-    if (i === 2 || i === 4) await finished(await run(ids[i], 'ask', '需要补充哪些材料'))
+    if (i === 2 || i === 4) {
+      await finished(await run(ids[i], 'repository', '阅读实现'))
+      await finished(await run(ids[i], 'ask', '需要补充哪些材料'))
+    }
   }
   await p.reload()
   await visible('.workbench')
@@ -161,6 +165,7 @@ try {
   await shot('42-compact-workbench')
   await noOverflow('.workbench,.desk-filters,.demand-grid,.rail')
   await resize(1400, 920)
+  writeFileSync(join(root, 'finish-jobs'), 'ready')
   await finished(running)
   await finished(running2)
   await rail(ids[2]).click()

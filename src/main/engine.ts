@@ -2,6 +2,7 @@ import { realpathSync, statSync, mkdirSync } from 'node:fs'
 import { isAbsolute, normalize, sep, join, dirname } from 'node:path'
 import { assignment, botSummary, botOf } from '../shared/bots.ts'
 import { temporaryDshModel } from './agents/dsh.ts'
+import { AgentSandboxes } from './agents/sandbox.ts'
 import { cautious } from '../shared/catalog.ts'
 import type { Store } from './store.ts'
 import {
@@ -20,6 +21,8 @@ import {
   step,
   finishMerge,
   blockers,
+  workspaceOf,
+  sandboxOf,
 } from '../shared/workflow.ts'
 import { Spaces } from './spaces.ts'
 import { deliver } from '../shared/delivery.ts'
@@ -42,6 +45,7 @@ import type {
   Snapshot,
   DeliveryRequest,
   ChatInput,
+  Source,
 } from '../shared/types.ts'
 import { example, demoJob } from './example.ts'
 import { probe } from './agents/probe.ts'
@@ -73,6 +77,11 @@ export class Engine {
   private closed = false
   private spaces?: Spaces
   private chatDir?: string
+  private boxes?: AgentSandboxes
+  get sandboxes() {
+    if (!this.boxes) throw Error('未配置 Agent 沙箱目录')
+    return this.boxes
+  }
   private merging = new Map<string, string>()
   constructor(
     db: Store,
@@ -83,6 +92,7 @@ export class Engine {
     if (copyRoot) {
       this.spaces = new Spaces(copyRoot)
       this.chatDir = join(dirname(copyRoot), 'chats')
+      this.boxes = new AgentSandboxes(join(dirname(copyRoot), 'agent-sandboxes'))
     }
     this.db = db
     this.load = load
@@ -143,7 +153,7 @@ export class Engine {
     w.steps = [
       {
         ...step('dialog', '独立对话', 'custom', 0, []),
-        ...assignment(p.bot, p.agent, p.model),
+        ...assignment(p.bot, p.agent, p.model, p.sandbox),
         write: !!p.write && !!p.root,
         materials: false,
       },
@@ -168,16 +178,26 @@ export class Engine {
         root: '',
         name: name || graph.name + ' · 编排草稿',
         goal: '',
-        agent: graph.agent || this.db.settings.defaultAgent,
       },
       graph,
+      this.db.settings,
     )
     w.demo = true
     this.db.save(w)
     this.db.last = w.id
     return w
   }
-  create(p: ProjectInput, materials?: { name: string; content: string }[], templateId?: string) {
+  private repositoryPaths(paths?: string[]) {
+    return paths?.map((path, i) => {
+      if (!isAbsolute(path)) throw Error('附加仓库需要绝对路径')
+      try {
+        const real = realpathSync.native(path)
+        if (statSync(real).isDirectory()) return real
+      } catch {}
+      throw Error('无法访问附加仓库 ' + (i + 1) + '，请检查目录及访问权限')
+    })
+  }
+  create(p: ProjectInput, materials?: Source[], templateId?: string) {
     if (!isAbsolute(p.root)) throw Error('请选择绝对路径的项目目录')
     let root
     try {
@@ -187,7 +207,11 @@ export class Engine {
       throw Error('项目目录不可访问，请确认目录存在且有访问权限')
     }
     if (!p.name.trim()) throw Error('请给流程取名')
-    const w = createFlow({ ...p, root }, this.db.template(templateId || this.db.defaultTemplate))
+    const w = createFlow(
+      { ...p, root, repositories: this.repositoryPaths(p.repositories) },
+      this.db.template(templateId || this.db.defaultTemplate),
+      this.db.settings,
+    )
     if (materials?.length) change(w, { type: 'materials', items: materials })
     this.db.save(w)
     this.db.last = w.id
@@ -211,6 +235,20 @@ export class Engine {
       a => JSON.stringify(value.agents[a]) !== JSON.stringify(prev.agents[a]),
     )
     if (this.busy && changed.length) throw Error('运行结束后才能修改执行器配置')
+    if (value.bots.some(b => !b.agent)) throw Error('Bot 必须绑定具体的 Agent')
+    if (
+      [...value.profiles, ...value.bots].some(
+        v => v.sandbox && !value.sandboxes.some(b => b.id === v.sandbox && b.agent === v.agent),
+      )
+    )
+      throw Error('请先为关联的 Bot 或执行器重新选择沙箱')
+    if (JSON.stringify(prev.sandboxes) !== JSON.stringify(value.sandboxes)) {
+      if (this.busy) throw Error('请在当前执行结束后修改沙箱')
+      for (const box of value.sandboxes) {
+        const old = prev.sandboxes.find(b => b.id === box.id)
+        if (JSON.stringify(old) !== JSON.stringify(box)) this.sandboxes.open(box)
+      }
+    }
     this.db.settings = value
     for (const a of changed) delete this.probes[a]
     this.refresh()
@@ -293,7 +331,13 @@ export class Engine {
     this.editable(flow)
     const w = this.db.get(flow)
     if (w.chat && op.type !== 'write' && op.type !== 'assign') throw Error('独立对话不使用工作流编排')
-    change(w, op)
+    if (
+      op.type === 'project' &&
+      op.repositories &&
+      JSON.stringify(op.repositories) !== JSON.stringify(w.repositories ?? [])
+    )
+      op = { ...op, repositories: this.repositoryPaths(op.repositories) }
+    change(w, op, this.db.settings)
     this.db.save(w)
     if (w.auto) this.queued.add(flow)
     else this.queued.delete(flow)
@@ -302,7 +346,7 @@ export class Engine {
     return this.db.get(flow)
   }
   private allowed(w: Workflow, s: Step) {
-    const root = key(w.root || w.id)
+    const root = key(workspaceOf(w, s) || w.id)
     const overlaps = (other: string) => other.startsWith(root) || root.startsWith(other)
     if (Array.from(this.merging.values()).some(overlaps)) return false
     if (w.demo) return true
@@ -368,6 +412,8 @@ export class Engine {
     const proxy = {
       ...step(source.id, '协作 · ' + peer.title, 'custom', peer.phase, [], peer.skill),
       bot: botOf(peer),
+      sandbox: sandboxOf(peer),
+      extraRoot: peer.extraRoot,
       agent: peer.agent,
       model: peer.model,
       materials: false,
@@ -398,6 +444,7 @@ export class Engine {
       proxy,
       user,
       this.load,
+      settings,
     )
     if (prompt.length > 650000) throw Error('本次协作上下文过长，请精简')
     const info: RunInfo = {
@@ -435,7 +482,7 @@ export class Engine {
     const task: Active = {
       flow,
       id,
-      root: key(w.root || w.id),
+      root: key(workspaceOf(w, proxy) || w.id),
       write: cautious(agent),
       cancelled: false,
       consulting: true,
@@ -460,7 +507,7 @@ export class Engine {
       w.name = Array.from(user.replace(/\s+/g, ' ')).slice(0, 32).join('')
     if (s.kind === 'ask' && s.messages.slice(s.startIndex).some(m => m.role === 'ai') && !text.trim())
       throw Error('请回答上一条问题')
-    const prompt = compose(w, s, user, this.load)
+    const prompt = compose(w, s, user, this.load, settings)
     if (prompt.length > 650000) throw Error('本次上下文过长，请精简资料或拆分工作流。没有截断或发送。')
     const runId = crypto.randomUUID()
     begin(w, id, user, runId)
@@ -483,7 +530,7 @@ export class Engine {
     const task: Active = {
       flow,
       id,
-      root: key(w.root || w.id),
+      root: key(workspaceOf(w, s) || w.id),
       space: s.space,
       write: isWrite(s) || cautious(agent),
       cancelled: false,
@@ -518,7 +565,7 @@ export class Engine {
       this.db.append(r.id, event)
       this.notify({ kind: 'trace', flow: w.id, node: s.id, runId: r.id, event })
     }
-    let cwd = w.root
+    let cwd = workspaceOf(w, s)
     let reviewed: string | undefined
     let patch: ReturnType<typeof temporaryDshModel> | undefined
     let result: Result, baseline: Awaited<ReturnType<typeof workingTree>> | undefined
@@ -536,8 +583,31 @@ export class Engine {
         r.command = '固定演练 · 无外部调用'
         job = demoJob(w, s, user, emit)
       } else {
+        if (s.kind === 'repository' || s.extraRoot) {
+          if (!isAbsolute(cwd) || !statSync(cwd).isDirectory() || key(realpathSync.native(cwd)) !== key(cwd))
+            throw Error('仓库目录已变化，请重新绑定')
+          r.workspace = cwd
+          emit({ kind: 'status', title: '只读研读代码仓库', detail: cwd, at: Date.now() })
+        }
+        const boxId = sandboxOf(s)
+        const box = boxId ? settings.sandboxes.find(b => b.id === boxId) : undefined
+        if (boxId && !box) throw Error('绑定的沙箱不存在，请重新选择。未使用个人 Agent。')
+        if (box) {
+          r.sandbox = box.name
+          emit({
+            kind: 'status',
+            title: '独立沙箱 · ' + box.name,
+            detail:
+              '已选择技能 · ' +
+              ([...box.skills, ...(box.localSkills ?? []).map(k => k.name)].join('、') || '无') +
+              '\n托管 MCP · ' +
+              (box.servers.map(s => s.name).join('、') || '无'),
+            at: Date.now(),
+          })
+        }
+        const isolated = box ? await this.sandboxes.check(box, agent) : undefined
         const found = this.probes[agent]
-        const p = found?.ok ? found : await this.inspect(agent)
+        const p = isolated ? isolated.probe : found?.ok ? found : await this.inspect(agent)
         if (task.cancelled) throw Error('已停止')
         if (!p.ok) throw Error('无法启动 ' + names[agent] + '。请在执行器设置中检测路径。\n' + p.error)
         if (s.space) {
@@ -565,7 +635,8 @@ export class Engine {
         if (agent === 'dsh' && r.model) patch = temporaryDshModel(r.model)
         const args = cliArgs(agent, r.model, isWrite(s), p.version, !!w.chat && !w.chat.bound, patch?.path)
         const cmd = makeCommand(p, cwd, args, settings.timeout * 60 * 1000)
-        r.host = p.host === 'wsl' ? 'WSL ' + (p.distro || '默认发行版') : '本机'
+        if (isolated) cmd.env = isolated.env
+        r.host = box ? '沙箱 · ' + box.name : p.host === 'wsl' ? 'WSL ' + (p.distro || '默认发行版') : '本机'
         r.command = cmd.display || [p.path, ...args].join(' ')
         r.version = p.version
         emit({

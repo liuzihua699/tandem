@@ -396,7 +396,10 @@ export function Collaboration() {
               <small className="ellipsis">
                 {agent === 'demo'
                   ? '本地模拟回复'
-                  : peer?.bot?.model || peer?.model || settings.agents[agent].model || '默认模型'}
+                  : (peer?.bot?.model ??
+                      peer?.model ??
+                      (peer?.bot?.sandbox || peer?.sandbox ? '' : settings.agents[agent].model)) ||
+                    'CLI 默认模型'}
               </small>
             </div>
           )}

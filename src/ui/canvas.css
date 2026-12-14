@@ -223,6 +223,33 @@
 .flow-card.locked .glyph {
   filter: saturate(0.76);
 }
+.small-card .flow-main {
+  height: 60px;
+  gap: 9px;
+  padding: 0 10px 0 12px;
+}
+.small-card .flow-main .glyph {
+  width: 31px;
+  height: 31px;
+}
+.small-card .flow-main .node-config {
+  margin: 9px -4px 0 -6px;
+}
+.small-card .flow-main .flow-meta {
+  margin: 0;
+  font-size: 12px;
+}
+.small-card .flow-foot {
+  height: 35px;
+  margin: 0 11px;
+  gap: 5px;
+}
+.small-card .node-owner {
+  min-width: 0;
+}
+.small-card .node-owner .owner {
+  max-width: 87px;
+}
 .canvas-view .compact-card {
   display: flex;
   align-items: center;

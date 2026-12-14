@@ -49,7 +49,11 @@ export function TemplatePicker({ value, change }: { value: string; change: (t: T
               <Icon size={20} />
               <span className="grow">
                 <b>{t.name}</b>
-                <small>{t.id === blankId ? '从零设计自己的流程' : '4 个阶段 · 9 个基础节点'}</small>
+                <small>
+                  {t.id === blankId
+                    ? '从零设计自己的流程'
+                    : t.stages.length + ' 个阶段 · ' + t.count + ' 个基础节点'}
+                </small>
               </span>
               {value === t.id && <Check size={16} />}
             </button>

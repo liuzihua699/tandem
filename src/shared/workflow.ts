@@ -13,9 +13,11 @@ import type {
   RunInfo,
   Roles,
   Summary,
+  Settings,
+  DocumentSpec,
 } from './types.ts'
-import { phases } from './types.ts'
-import { botOf, assignment } from './bots.ts'
+import { phases, defaults } from './types.ts'
+import { botOf, assignment, bindNode } from './bots.ts'
 import { fourSteps, parseTemplate, collapseTasks, uniqueKinds } from './templates.ts'
 import { validatePlan, formatPlan, pipeline, development, validateCoverage } from './tickets.ts'
 
@@ -30,9 +32,11 @@ export const output = (s: Step) => (s.stale ? '' : (latest(s)?.content ?? ''))
 export const isManual = (s: Step) => ['manual', 'meeting', 'sign', 'accept'].includes(s.kind)
 export const isWrite = (s: Step) => s.kind === 'test' || s.kind === 'build' || !!s.write
 export const executor = (w: Workflow, s: Step): Runner =>
-  w.demo ? 'demo' : (s.bot?.agent ?? s.agent ?? w.agent)
+  w.demo ? 'demo' : (s.bot?.agent ?? s.agent ?? w.agent ?? 'codex')
+export const workspaceOf = (w: Workflow, s: Step) => s.extraRoot || w.root
+export const sandboxOf = (s: Step) => s.bot?.sandbox ?? s.sandbox
 export const effectiveModel = (a: Runner, s: Step, model: string) =>
-  a === 'demo' ? '' : s.bot?.model || s.model || model
+  a === 'demo' ? '' : (s.bot?.model ?? s.model ?? (sandboxOf(s) ? '' : model))
 export const isDialog = (s: Step) => s.kind === 'ask' || s.kind === 'challenge'
 export function step(
   id: string,
@@ -57,13 +61,18 @@ export function step(
     updated: now(),
   }
 }
-export function createFlow(input: ProjectInput, template: Blueprint = fourSteps()): Workflow {
+export function createFlow(
+  input: ProjectInput,
+  template: Blueprint = fourSteps(),
+  settings: Settings = defaults,
+): Workflow {
   const graph = parseTemplate(template)
-  return {
+  const { agent: legacy, repositories, ...data } = input
+  const w: Workflow = {
     stages: graph.stages,
     taskPhase: graph.taskPhase,
     origin: graph.name,
-    ...input,
+    ...data,
     id: uid(),
     demo: false,
     auto: false,
@@ -76,6 +85,9 @@ export function createFlow(input: ProjectInput, template: Blueprint = fourSteps(
     archived: [],
     steps: graph.steps.map(n => ({ ...step(n.id, n.title, n.kind, n.phase, n.deps), ...n })),
   }
+  for (const s of w.steps) bindNode(s, settings, s, legacy ?? graph.agent)
+  if (repositories?.length) syncRepositories(w, repositories, settings)
+  return w
 }
 export const stagesOf = (w: Workflow): readonly string[] => w.stages ?? phases
 export const taskPhaseOf = (w: Workflow) => {
@@ -185,7 +197,11 @@ function resetSteps(w: Workflow, impacted: Step[], reason: string, keepId?: stri
   }
   if (impacted.some(n => n.kind === 'accept')) w.checks = []
   for (const s of impacted) {
-    if (s.id === 'sign') w.signed = undefined
+    if (s.kind === 'sign') {
+      w.signed = undefined
+      w.signedDocuments = undefined
+      w.writeAllowed = false
+    }
     const self = s.id === keepId
     if (s.status !== 'idle' || s.messages.length) {
       notice(s, self ? '重新打开 · ' + reason : '待重新执行 · ' + reason)
@@ -240,6 +256,17 @@ function checkSignature(w: Workflow, s: Step) {
   const signer = upstream(w, s).find(n => n.kind === 'sign')
   const spec = signer && linkedSpec(w, signer)
   if (spec && (!w.signed || latest(spec)?.id !== w.signed)) throw Error('需确认当前版本的 Spec')
+  if (
+    signer &&
+    documentNodes(w).some(
+      d =>
+        !signer.deps.includes(d.id) ||
+        !output(d) ||
+        d.status !== 'done' ||
+        latest(d)?.id !== w.signedDocuments?.[d.id],
+    )
+  )
+    throw Error('需重新确认整组需求文档')
 }
 export const needsVerdict = (s: Step) =>
   ['test', 'build', 'review', 'verify'].includes(s.kind) || (s.kind === 'custom' && s.mode === 'check')
@@ -268,6 +295,20 @@ export function settle(w: Workflow, id: string, runId: string, r: Result, eviden
   s.messages.push({ id: uid(), at: now(), role: 'ai', text: r.text, agent, runId })
   if (!isManual(s)) record(s, r.text, agent, runId)
   const decision = verdict(r.text)
+  if (
+    ['read', 'repository', 'document', 'spec'].includes(s.kind) &&
+    (decision === 'BLOCKED' || decision === 'CHANGES' || !displayText(r.text).trim())
+  ) {
+    s.status = 'error'
+    s.stale = true
+    s.lastError =
+      s.kind === 'repository'
+        ? '未完成仓库研读，请检查目录和权限后重试，或手动补充已核实的代码依据。'
+        : '当前资料不足或产出不完整，请补充后重试，或手动录入已核实的内容。'
+    notice(s, s.lastError)
+    w.auto = false
+    return
+  }
   if (needsVerdict(s) && (decision === 'PASS' || decision === 'CHANGES')) {
     if (!displayText(r.text).trim()) s.proofIssue = '只有结论，缺少证据或修改意见。请补充依据并重新执行。'
     else if (proofRequired(w, s) && !evidence?.results)
@@ -276,7 +317,10 @@ export function settle(w: Workflow, id: string, runId: string, r: Result, eviden
   }
   const pass = decision === 'PASS' && !s.proofIssue
   s.status =
-    s.kind === 'read' || (s.kind === 'custom' && s.mode === 'auto') || (needsVerdict(s) && pass)
+    s.kind === 'read' ||
+    s.kind === 'repository' ||
+    (s.kind === 'custom' && s.mode === 'auto') ||
+    (needsVerdict(s) && pass)
       ? 'done'
       : 'waiting'
   if (s.status === 'done') s.feedback = undefined
@@ -350,6 +394,7 @@ export function finishMerge(w: Workflow, id: string, files: string[]) {
 }
 function installPlan(
   w: Workflow,
+  settings: Settings,
   list: Ticket[],
   isolated = false,
   reworkLimit = 0,
@@ -414,11 +459,11 @@ function installPlan(
       n.required = [...deps]
       deps = [id]
       const binding = part === 'merge' ? undefined : (assignments?.[part] ?? t)
+      bindNode(n, settings, binding ?? {}, w.agent)
       return {
         ...n,
         space,
         instanceId: uid(),
-        ...assignment(binding?.bot, binding?.agent, binding?.model),
         ticket: t.id,
       }
     })
@@ -437,7 +482,7 @@ function installPlan(
       }
     }
     const original = node(w, n.id)
-    original.required = n.deps.filter(d => leaves.includes(d))
+    original.required = n.deps.filter(d => leaves.includes(d) || original.required?.includes(d))
     original.deps = n.deps
     original.inputs = n.inputs
     original.links = undefined
@@ -456,9 +501,132 @@ function installPlan(
   notice(anchor, '已确认 ' + tickets.length + ' 项任务，生成 ' + group.length + ' 个执行节点')
   w.checks = []
 }
-export function change(w: Workflow, op: Action) {
+export const documentNodes = (w: Workflow) => w.steps.filter(s => !!s.document)
+export const canSplitDocuments = (w: Workflow) =>
+  w.steps.some(s => s.id === 'sign' && s.deps.includes('spec'))
+export function confirmsDocuments(w: Workflow, s: Step) {
+  if (s.kind !== 'challenge' || !canSplitDocuments(w)) return false
+  const deps = upstream(w, node(w, 'spec'))
+  return deps.filter(n => n.kind === 'challenge').at(-1)?.id === s.id
+}
+function archiveSet(w: Workflow, removed: Step[]) {
+  const ids = new Set(removed.map(s => s.id))
+  w.archived.push(...removed.filter(n => n.messages.length || n.revisions.length))
+  w.steps = w.steps.filter(s => !ids.has(s.id))
+  for (const n of w.steps) {
+    n.deps = n.deps.filter(d => !ids.has(d))
+    if (n.required) n.required = n.required.filter(d => !ids.has(d))
+    if (n.inputs) for (const id of ids) delete n.inputs[id]
+  }
+}
+function syncDocuments(w: Workflow, items: DocumentSpec[], settings: Settings) {
+  if (!canSplitDocuments(w)) throw Error('文档清单需要「编写 Spec」直接连接签署节点')
+  const spec = node(w, 'spec'),
+    sign = node(w, 'sign')
+  const before = documentNodes(w)
+  const names = items.map(d => d.name.trim().toLowerCase())
   if (
-    ['stages', 'add', 'remove', 'configure', 'connect', 'route', 'plan'].includes(op.type) &&
+    items.length > 15 ||
+    names.some(v => !v || v === 'spec' || v === spec.title.trim().toLowerCase()) ||
+    new Set(names).size !== names.length
+  )
+    throw Error('文档名称不能为空或重复，Spec 已包含在清单中')
+  if (w.steps.length - before.length + items.length > 180) throw Error('文档展开后超过 180 个节点')
+  if (JSON.stringify(before.map(d => d.document)) === JSON.stringify(items)) return
+  const removed = before.filter(n => !items.some(d => d.name === n.document!.name))
+  if (removed.some(d => d.status === 'running')) throw Error('请先停止文档生成')
+  const group = items.map(d => {
+    const keep = before.find(n => n.document!.name === d.name)
+    if (keep) {
+      if (keep.document!.brief !== d.brief) {
+        resetSteps(w, [keep], '文档要求已修改')
+        keep.document = { ...d }
+      }
+      return keep
+    }
+    const n = step('doc-' + uid(), '编写' + d.name, 'document', spec.phase, [spec.id])
+    n.document = { ...d }
+    n.required = [spec.id]
+    n.instanceId = uid()
+    bindNode(n, settings, spec)
+    return n
+  })
+  reset(w, sign.id, '文档清单已更新')
+  archiveSet(w, removed)
+  w.steps = w.steps.filter(n => !n.document)
+  w.steps.splice(w.steps.indexOf(spec) + 1, 0, ...group)
+  const ids = group.map(n => n.id)
+  sign.deps = [...sign.deps.filter(id => !ids.includes(id)), ...ids]
+  sign.links = undefined
+  sign.position = undefined
+  sign.required = [...new Set([...(sign.required || []), ...ids])]
+  notice(
+    sign,
+    '本次需签署 ' + (1 + items.length) + ' 份文档 · ' + ['Spec', ...items.map(d => d.name)].join('、'),
+  )
+}
+export const repoName = (root: string) =>
+  root
+    .split(/[\\/]+/)
+    .filter(Boolean)
+    .at(-1) || root
+function syncRepositories(w: Workflow, roots: string[], settings: Settings) {
+  const old = w.steps.filter(s => s.extraRoot)
+  const compare = (r: string) => r.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase()
+  if (new Set([w.root, ...roots].map(compare)).size !== roots.length + 1) throw Error('请移除重复的代码仓库')
+  if (roots.length > 15 || roots.some(r => !r)) throw Error('最多支持 15 个附加仓库，请选择有效目录')
+  if (JSON.stringify(roots) === JSON.stringify(old.map(n => n.extraRoot))) return
+  let anchor = w.steps.find(n => n.id === 'repository')
+  if (w.steps.length - old.length + roots.length + (anchor ? 0 : 1) > 180)
+    throw Error('添加仓库后超过 180 个节点')
+  if (!anchor) {
+    const next = ['ask', 'challenge', 'spec'].map(k => w.steps.find(s => s.kind === k)).find(Boolean)
+    anchor = step('repository', '代码仓库', 'repository', next?.phase ?? 0, [], 'codebase-design')
+    bindNode(anchor, settings)
+    w.steps.splice(next ? w.steps.indexOf(next) : 0, 0, anchor)
+    if (next) next.deps.push(anchor.id)
+  }
+  const targets = w.steps.filter(n => n.deps.includes(anchor!.id))
+  const changed = [...new Set(targets.flatMap(n => branch(w, n.id)))]
+  resetSteps(w, changed, '关联代码仓库已改变')
+  const group = roots.map((root, index) => {
+    const keep = old.find(s => s.extraRoot === root)
+    const title = ('代码仓库 ' + (index + 2) + ' · ' + repoName(root)).slice(0, 90)
+    if (keep) {
+      if (/^代码仓库 \d+ · /.test(keep.title)) keep.title = title
+      return keep
+    }
+    const r = step('repo-' + uid(), title, 'repository', anchor.phase, [...anchor.deps], anchor.skill)
+    r.extraRoot = root
+    r.inputs = anchor.inputs && { ...anchor.inputs }
+    r.prompt = anchor.prompt
+    r.materials = anchor.materials
+    r.instanceId = uid()
+    bindNode(r, settings, anchor)
+    return r
+  })
+  archiveSet(
+    w,
+    old.filter(n => !group.includes(n)),
+  )
+  w.steps = w.steps.filter(n => !n.extraRoot)
+  w.steps.splice(w.steps.indexOf(anchor) + 1, 0, ...group)
+  for (const target of targets) {
+    for (const n of group)
+      if (!target.deps.includes(n.id)) {
+        target.deps.push(n.id)
+        const pass = target.inputs?.[anchor.id]
+        if (pass) target.inputs = { ...target.inputs, [n.id]: pass }
+      }
+    target.links = undefined
+  }
+  w.repositories = [...roots]
+}
+export function change(w: Workflow, op: Action, settings: Settings = defaults) {
+  if (
+    ['stages', 'add', 'remove', 'configure', 'connect', 'route', 'plan', 'documents', 'project'].includes(
+      op.type,
+    ) &&
     (w.steps.some(n => n.status === 'running') || w.exchanges?.some(n => n.status === 'running'))
   )
     throw Error('有节点正在运行，请先暂停并等待运行结束再修改编排')
@@ -510,8 +678,11 @@ export function change(w: Workflow, op: Action) {
     case 'project':
       if (w.steps.some(s => s.status === 'running')) throw Error('请等待执行完成再修改流程配置')
       if (w.goal !== op.goal) resetSteps(w, inputDependents(w, true), '目标已调整')
-      if (w.agent !== op.agent) for (const s of w.steps) if (!s.agent) s.model = undefined
-      Object.assign(w, { name: op.name, goal: op.goal, agent: op.agent })
+      if (op.repositories) syncRepositories(w, op.repositories, settings)
+      Object.assign(w, { name: op.name, goal: op.goal })
+      break
+    case 'documents':
+      syncDocuments(w, op.documents, settings)
       break
     case 'material':
     case 'materials': {
@@ -522,7 +693,15 @@ export function change(w: Workflow, op: Action) {
       if (op.phase !== undefined && !stagesOf(w)[op.phase]) throw Error('目标阶段不存在')
       resetSteps(w, inputDependents(w, false, op.phase), '需求资料已变更')
       for (const item of items)
-        w.materials.push({ id: uid(), at: now(), name: item.name, content: item.content, phase: op.phase })
+        w.materials.push({
+          id: uid(),
+          at: now(),
+          name: item.name,
+          content: item.content,
+          phase: op.phase,
+          url: item.url,
+          sourceType: item.sourceType,
+        })
       break
     }
     case 'removeMaterial':
@@ -548,7 +727,8 @@ export function change(w: Workflow, op: Action) {
             item.status !== 'running' &&
             item.status !== 'done')
         ) {
-          Object.assign(item, assignment(op.bot, op.agent, op.model))
+          if (w.chat) Object.assign(item, assignment(op.bot, op.agent, op.model, op.sandbox))
+          else bindNode(item, settings, op)
         }
       break
     }
@@ -563,6 +743,9 @@ export function change(w: Workflow, op: Action) {
       )
         throw Error('请在计划中调整任务类型')
       const kind = op.kind ?? s.kind
+      if (s.document && (op.title !== s.title || op.phase !== s.phase))
+        throw Error('在文档清单中调整名称和归属')
+      if (s.extraRoot && op.phase !== s.phase) throw Error('附加仓库跟随主仓库的阶段')
       if (kind === 'plan' && op.roles) s.roles = op.roles
       if (kind !== s.kind && !['manual', 'custom'].includes(s.kind)) throw Error('请通过新增节点选择其他类型')
       const phase = op.phase ?? s.phase
@@ -592,20 +775,25 @@ export function change(w: Workflow, op: Action) {
         phase,
         materials,
       })
+      if (!s.bot) bindNode(s, settings)
+      if (s.id === 'repository') for (const r of w.steps.filter(n => n.extraRoot)) r.phase = s.phase
+      if (s.id === 'spec') for (const d of documentNodes(w)) d.phase = s.phase
       break
     }
     case 'add': {
       if (w.steps.length >= 180) throw Error('画布已达 180 个节点')
       if (!stagesOf(w)[op.phase]) throw Error('阶段不存在')
       const anchor = op.after ? node(w, op.after) : undefined
+      if (anchor?.document || anchor?.extraRoot) throw Error('请将后续节点连接到确认文档或汇总节点')
       const kind = op.kind ?? 'custom'
+      if (kind === 'document') throw Error('请通过文档清单添加文档')
       const id = uniqueKinds.includes(kind) ? kind : uid()
       if (w.steps.some(n => n.id === id)) throw Error('此类节点在同一工作流中只能添加一次')
       const s = step(id, op.title, kind, op.phase, anchor ? [anchor.id] : [], op.skill)
       if (uniqueKinds.includes(kind)) s.instanceId = uid()
       if (kind === 'plan') s.roles = op.roles
       s.prompt = op.prompt
-      Object.assign(s, assignment(op.bot, op.agent, op.model))
+      bindNode(s, settings, op)
 
       s.mode = kind === 'custom' ? op.mode : undefined
       s.materials = op.materials
@@ -618,6 +806,10 @@ export function change(w: Workflow, op: Action) {
     case 'remove': {
       const s = node(w, op.id)
       if (s.ticket) throw Error('动态任务请在拆分计划中移除')
+      if (s.extraRoot || (s.kind === 'repository' && w.steps.some(n => n.extraRoot)))
+        throw Error('请在流程设置中调整代码仓库')
+      if (s.document || (['spec', 'sign'].includes(s.kind) && documentNodes(w).length))
+        throw Error('请先在文档清单中移除附加文档')
       const removed = w.steps.filter(n => n === s || (s.kind === 'plan' && !!n.ticket))
       const ids = new Set(removed.map(n => n.id))
       resetSteps(w, [...new Set(removed.flatMap(n => branch(w, n.id)))], '已移除上游节点')
@@ -655,6 +847,12 @@ export function change(w: Workflow, op: Action) {
     case 'connect': {
       const from = node(w, op.from),
         to = node(w, op.to)
+      if (from.extraRoot || to.extraRoot || from.document || to.document)
+        throw Error('此依赖由仓库或文档清单管理')
+      if ((from.kind === 'repository' || to.kind === 'repository') && w.steps.some(n => n.extraRoot))
+        throw Error('调整仓库依赖前，请先移除附加仓库')
+      if (op.remove && documentNodes(w).length && from.kind === 'spec' && to.kind === 'sign')
+        throw Error('请先在文档清单中移除附加文档')
       if (op.remove) {
         if (to.required?.includes(from.id)) throw Error('这条依赖属于动态任务，请在拆分计划中调整')
         if (!to.deps.includes(from.id)) throw Error('依赖不存在')
@@ -672,7 +870,7 @@ export function change(w: Workflow, op: Action) {
       break
     }
     case 'plan':
-      return installPlan(w, op.tickets, op.isolated, op.reworkLimit, op.requireToolTrace, op.roles)
+      return installPlan(w, settings, op.tickets, op.isolated, op.reworkLimit, op.requireToolTrace, op.roles)
     case 'write':
       w.writeAllowed = op.allow
       if (!op.allow) w.auto = false
@@ -712,7 +910,7 @@ export function change(w: Workflow, op: Action) {
       requireReady(w, s)
       if (s.merge) throw Error('请在核对差异后合入')
       if (
-        !['spec', 'meeting', 'manual', 'read', 'plan', 'custom'].includes(s.kind) ||
+        !['spec', 'document', 'repository', 'meeting', 'manual', 'read', 'plan', 'custom'].includes(s.kind) ||
         isWrite(s) ||
         needsVerdict(s)
       )
@@ -748,10 +946,15 @@ export function change(w: Workflow, op: Action) {
         const source = linkedSpec(w, s)
         const spec = source && latest(source)
         if (source && !spec) throw Error('还没有 Spec')
+        const docs = documentNodes(w)
+        if (docs.some(d => !s.deps.includes(d.id) || d.status !== 'done' || !output(d)))
+          throw Error('请先确认所有需求文档')
+        w.signedDocuments = Object.fromEntries(docs.map(d => [d.id, latest(d)!.id]))
         w.signed = spec?.id
         record(
           s,
           (source ? '已确认 Spec v' + source.revisions.length : '已确认上游产出') +
+            docs.map(d => '\n- ' + d.document!.name + ' v' + d.revisions.length).join('') +
             (op.text ? '\n' + op.text : ''),
           'human',
         )
@@ -763,6 +966,7 @@ export function change(w: Workflow, op: Action) {
         if (s.kind === 'ask' && answers < 2) throw Error('请先回答 AI 提出的问题，再确认')
         if (s.kind === 'challenge' && answers < 1) throw Error('请用业务场景反问 AI')
         if (!output(s) || s.status !== 'waiting') throw Error('需先获得有效结果')
+        if (op.documents && s.kind === 'challenge') syncDocuments(w, op.documents, settings)
       }
       s.status = 'done'
       s.updated = now()

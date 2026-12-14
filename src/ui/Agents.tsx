@@ -2,11 +2,50 @@ import { useId, useState } from 'react'
 import { Bot as BotIcon, ChevronDown, RefreshCcw, SlidersHorizontal } from 'lucide-react'
 import { agents, names } from '../shared/types'
 import type { Agent, Bot, AgentConfig, Settings } from '../shared/types'
-import { allBots, botList, profileName } from '../shared/bots'
+import { allBots, builtinBots, isBuiltin, profileName } from '../shared/bots'
 import { catalog } from '../shared/catalog'
 import { api, useStudio, cn, IconButton, Select } from './ui'
 
-export type Binding = { bot?: Bot; agent?: Agent; model?: string }
+export type Binding = { bot?: Bot; agent?: Agent; model?: string; sandbox?: string }
+export function SandboxSelect({
+  lib,
+  agent,
+  value,
+  change,
+}: {
+  lib: Settings
+  agent: Agent
+  value?: string
+  change: (v?: string) => void
+}) {
+  const boxes = lib.sandboxes.filter(b => b.agent === agent)
+  const selected = boxes.find(b => b.id === value)
+  const missing = value && !selected
+  return (
+    <label>
+      运行环境
+      <Select aria-label="运行环境" value={value || ''} onChange={e => change(e.target.value || undefined)}>
+        <option value="">
+          常规 · {names[agent]} {lib.agents[agent].host === 'wsl' ? 'WSL' : '配置'}
+        </option>
+        {missing && <option value={value}>沙箱已不可用 · 请重新选择</option>}
+        {boxes.map(b => (
+          <option key={b.id} value={b.id}>
+            独立沙箱 · {b.name}
+          </option>
+        ))}
+      </Select>
+      {selected && (
+        <small>
+          使用「{selected.name}」的 {selected.skills.length + (selected.localSkills?.length ?? 0)} 项技能和{' '}
+          {selected.servers.length} 个托管 MCP，忽略节点及角色的附加技能。
+        </small>
+      )}
+      {missing && <small className="red">此沙箱不可用。请选择其他环境，当前任务不会改用个人配置。</small>}
+      {!boxes.length && !missing && <small>在「设置 → Agent 沙箱」创建独立环境</small>}
+    </label>
+  )
+}
 export function ModelField({
   agent,
   value,
@@ -16,6 +55,7 @@ export function ModelField({
   placeholder,
   disabled = false,
   lookup = false,
+  sandbox,
 }: {
   agent: Agent
   value: string
@@ -25,6 +65,7 @@ export function ModelField({
   placeholder?: string
   disabled?: boolean
   lookup?: boolean
+  sandbox?: string
 }) {
   const { settings, toast } = useStudio()
   const config = cfg || settings.agents[agent]
@@ -35,8 +76,8 @@ export function ModelField({
     ...new Set(
       [
         ...(found?.agent === agent ? found.ids : []),
-        config.model,
-        ...settings.profiles.filter(p => p.agent === agent).map(p => p.model),
+        !sandbox ? config.model : '',
+        ...settings.profiles.filter(p => p.agent === agent && p.sandbox === sandbox).map(p => p.model),
         ...catalog[agent].models,
       ].filter(Boolean),
     ),
@@ -44,7 +85,9 @@ export function ModelField({
   async function load() {
     wait(true)
     try {
-      const ids = await api<string[]>({ cmd: 'models', agent, value: config })
+      const ids = await api<string[]>(
+        sandbox ? { cmd: 'sandbox', id: sandbox, op: 'models' } : { cmd: 'models', agent, value: config },
+      )
       set({ agent, ids })
       toast(
         ids.length
@@ -59,12 +102,10 @@ export function ModelField({
     <div className="row model-control">
       <input
         aria-label={label}
-        title={value || config.model || '使用 CLI 默认模型'}
+        title={value || placeholder || '使用 CLI 默认模型'}
         maxLength={140}
         value={value}
-        placeholder={
-          config.model || placeholder || (agent === 'dsh' ? '提供方/模型 ID 或留空' : '跟随 CLI 默认模型')
-        }
+        placeholder={placeholder || (agent === 'dsh' ? '提供方/模型 ID 或留空' : '跟随 CLI 默认模型')}
         onChange={e => change(e.target.value)}
         list={list}
         disabled={disabled}
@@ -102,16 +143,18 @@ export function AgentSelect({
   value,
   change,
   inherit = false,
+  independent = false,
   label = '执行器',
   disabled = false,
 }: {
   value?: Agent
   change: (a?: Agent) => void
   inherit?: boolean
+  independent?: boolean
   label?: string
   disabled?: boolean
 }) {
-  const { probes, flow } = useStudio()
+  const { probes, settings } = useStudio()
   return (
     <Select
       value={value || ''}
@@ -119,17 +162,19 @@ export function AgentSelect({
       aria-label={label}
       onChange={e => change((e.target.value || undefined) as Agent | undefined)}
     >
-      {inherit && <option value="">跟随需求 · {names[flow.agent]}</option>}
+      {inherit && <option value="">使用新建默认值 · {names[settings.defaultAgent]}</option>}
       {agents.map(a => (
         <option value={a} key={a}>
           {names[a]}
-          {probes[a]?.ok
-            ? probes[a]?.host === 'wsl'
-              ? ' · WSL'
-              : ' · 本机'
-            : probes[a]
-              ? ' · 未检测到'
-              : ''}
+          {independent
+            ? ' · 独立安装'
+            : probes[a]?.ok
+              ? probes[a]?.host === 'wsl'
+                ? ' · WSL'
+                : ' · 本机'
+              : probes[a]
+                ? ' · 未检测到'
+                : ''}
         </option>
       ))}
     </Select>
@@ -159,13 +204,15 @@ export function BotSelect({
   const outdated =
     bot &&
     (!existing ||
-      ['name', 'role', 'instructions', 'skill', 'agent', 'model', 'profile'].some(
+      ['name', 'role', 'instructions', 'skill', 'agent', 'model', 'profile', 'sandbox', 'profileId'].some(
         k => existing[k as keyof Bot] !== bot[k as keyof Bot],
       ))
   const item = (b: Bot) => (
     <option key={b.id} value={b.id}>
       {b.name} · {b.role}
-      {b.agent && !brief ? ' / ' + names[b.agent] : ''}
+      {b.agent && !brief
+        ? ' / ' + names[b.agent] + ' · ' + (b.model || 'CLI 默认') + (b.sandbox ? ' · 沙箱' : '')
+        : ''}
     </option>
   )
   return (
@@ -178,8 +225,10 @@ export function BotSelect({
     >
       <option value="">{empty}</option>
       {outdated && <option value="snapshot">{bot?.name} · 当前版本</option>}
-      {!!library.bots.length && <optgroup label="我的 Bot">{library.bots.map(item)}</optgroup>}
-      <optgroup label="内置角色">{botList.map(item)}</optgroup>
+      {list.some(b => !isBuiltin(b)) && (
+        <optgroup label="我的 Bot">{list.filter(b => !isBuiltin(b)).map(item)}</optgroup>
+      )}
+      <optgroup label="内置角色">{builtinBots(library).map(item)}</optgroup>
     </Select>
   )
 }
@@ -209,27 +258,40 @@ export function BindingFields({
   quick?: boolean
   configure?: (agent: Agent) => void
 }) {
-  const { flow, open, settings, probes } = useStudio()
+  const { open, settings, probes } = useStudio()
   const lib = source || settings
-  const { bot } = value
-  const agent = bot?.agent ?? value.agent
-  const active = agent ?? (inherit ? flow.agent : lib.defaultAgent)
-  const current = bot?.model ?? value.model ?? ''
+  const primary = defaultBot ? builtinBots(lib).find(b => b.id === defaultBot.id) : undefined
+  const bot = value.bot
+  const implicit = !bot && !value.agent ? primary : undefined
+  const active = bot?.agent ?? value.agent ?? implicit?.agent ?? lib.defaultAgent
+  const box = bot?.sandbox ?? value.sandbox ?? implicit?.sandbox
+  const current = bot?.model ?? value.model ?? implicit?.model ?? (box ? '' : lib.agents[active].model)
   const [profile, choose] = useState('')
   const selected = lib.profiles.find(
-    p => p.name === (bot?.profile || profile) && p.agent === agent && p.model === current,
+    p =>
+      (bot?.profileId ? p.id === bot.profileId : p.name === (bot?.profile || profile)) &&
+      p.agent === active &&
+      p.model === current &&
+      p.sandbox === box,
   )
-  function bind(a?: Agent, model?: string, name?: string) {
+  function bind(a: Agent, model?: string, name?: string, sandbox?: string, profileId?: string) {
     choose(name || '')
+    const b = bot ?? primary
     update({
-      bot: bot ? { ...bot, agent: a, model: model || undefined, profile: name } : undefined,
+      bot: b ? { ...b, agent: a, model, profile: name, profileId, sandbox } : undefined,
       agent: a,
-      model: model || undefined,
+      model,
+      sandbox,
     })
   }
   function pick(b?: Bot) {
     choose('')
-    update({ bot: b, agent: b?.agent ?? (inherit ? undefined : lib.defaultAgent), model: b?.model })
+    update({
+      bot: b,
+      agent: b?.agent ?? (inherit ? undefined : lib.defaultAgent),
+      model: b?.model,
+      sandbox: b?.sandbox,
+    })
   }
   return (
     <div className={cn('binding', compact && 'compact')}>
@@ -268,8 +330,8 @@ export function BindingFields({
             value={selected?.id || ''}
             onChange={e => {
               const p = lib.profiles.find(p => p.id === e.target.value)
-              if (p) bind(p.agent, p.model, p.name)
-              else bind(inherit ? undefined : lib.defaultAgent)
+              if (p) bind(p.agent, p.model, p.name, p.sandbox, p.id)
+              else bind(active, current, undefined, box)
             }}
           >
             <option value="">自定义 Agent 与模型</option>
@@ -284,22 +346,29 @@ export function BindingFields({
       <div className="field-grid">
         <label>
           Agent
-          <AgentSelect value={agent} change={a => bind(a)} inherit={inherit} />
+          <AgentSelect value={active} change={a => bind(a!, lib.agents[a!].model)} />
         </label>
         <div className="field">
           <b>模型</b>
           <ModelField
-            key={active}
+            key={active + (box ?? '')}
+            sandbox={box}
             cfg={lib.agents[active]}
             label={modelLabel}
             agent={active}
             value={current}
-            change={m => bind(agent ?? active, m)}
+            change={m => bind(active, m, undefined, box)}
             lookup
           />
         </div>
       </div>
-      {probes[active] && !probes[active]?.ok && (
+      <SandboxSelect
+        lib={lib}
+        agent={active}
+        value={box}
+        change={id => bind(active, id ? '' : lib.agents[active].model, undefined, id)}
+      />
+      {!box && probes[active] && !probes[active]?.ok && (
         <div className="row hint">
           <span className="grow">未检测到 {names[active]}</span>
           {(quick || configure) && (

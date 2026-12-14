@@ -24,6 +24,7 @@ function initial(raw: string, fallback: Ticket[]) {
         list: parsePlan(raw).map((t): Ticket => ({
           ...t,
           bot: undefined,
+          sandbox: undefined,
           agent: undefined,
           model: undefined,
         })),
@@ -384,7 +385,7 @@ export function Plan() {
           <BindingFields
             key={current.id}
             value={current}
-            update={b => update({ agent: b.agent, model: b.model, bot: b.bot })}
+            update={b => update({ agent: b.agent, model: b.model, bot: b.bot, sandbox: b.sandbox })}
             compact
             emptyBot="按节点职责自动分配"
             modelLabel="任务模型 ID"

@@ -187,6 +187,10 @@ if (prompt.includes('并行交付验收')) {
   }
 } else
   switch (title) {
+    case '代码仓库':
+      assert.ok(prompt.includes('代码仓库') && args.includes('read-only'))
+      text = '代码依据 tax.cjs。'
+      break
     case 'AI 研读文档':
       assert.ok(prompt.includes('Rule PDF'))
       assert.ok(prompt.includes('金额小于零'))

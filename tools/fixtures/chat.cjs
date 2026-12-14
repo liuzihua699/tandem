@@ -1,5 +1,5 @@
 // Small stdout fixtures used by UI tests. There is no network access or access to a real account.
-const { readFileSync } = require('node:fs')
+const { readFileSync, existsSync } = require('node:fs')
 const agent = process.argv[2]
 if (process.argv.includes('--version')) {
   console.log(agent + ' 2.0.0 (fixture)')
@@ -59,4 +59,12 @@ function reply() {
       throw Error('unexpected agent')
   }
 }
-setTimeout(reply, message.endsWith('等待取消') ? 20000 : message.endsWith('并行验证') ? 2200 : 70)
+if (message.endsWith('并行验证')) {
+  const started = Date.now()
+  const timer = setInterval(() => {
+    if (existsSync(require('node:path').join(__dirname, 'finish-jobs')) || Date.now() - started > 60000) {
+      clearInterval(timer)
+      reply()
+    }
+  }, 80)
+} else setTimeout(reply, message.endsWith('等待取消') ? 20000 : 70)

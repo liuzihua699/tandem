@@ -1,9 +1,9 @@
-import { unzipSync } from 'fflate'
+import { unzipSync, zipSync, strToU8 } from 'fflate'
 import { extname } from 'node:path'
 import { readFile, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { report } from '../shared/report.ts'
-import { displayText, ownsRun, stagesOf } from '../shared/workflow.ts'
+import { displayText, ownsRun, stagesOf, documentNodes, output, latest } from '../shared/workflow.ts'
 import { names } from '../shared/types.ts'
 import type { Workflow, Step } from '../shared/types.ts'
 import type { Store } from './store.ts'
@@ -81,6 +81,28 @@ export async function loadDocuments(paths: string[]) {
   return materials
 }
 const date = (v: number) => new Date(v).toLocaleString('zh-CN', { hour12: false })
+export function documentBundle(w: Workflow) {
+  const spec = w.steps.find(n => n.kind === 'spec')
+  if (
+    !spec ||
+    !w.signed ||
+    !output(spec) ||
+    latest(spec)?.id !== w.signed ||
+    spec.status !== 'done' ||
+    !w.steps.some(s => s.kind === 'sign' && s.status === 'done')
+  )
+    throw Error('请先签署当前文档')
+  const files: Record<string, Uint8Array> = {}
+  for (const [i, n] of [spec, ...documentNodes(w)].entries()) {
+    if (n !== spec && (!output(n) || n.status !== 'done' || w.signedDocuments?.[n.id] !== latest(n)?.id))
+      throw Error('有文档尚未签署当前版本')
+    const name = (n.document?.name || 'Spec').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
+    files[String(i + 1).padStart(2, '0') + '-' + name + '-v' + n.revisions.length + '.md'] = strToU8(
+      displayText(output(n)),
+    )
+  }
+  return zipSync(files)
+}
 export function exportFile(w: Workflow, db: Store, target?: Step, history = false) {
   if (target && !history) return displayText(target.revisions.at(-1)?.content || '')
   const blocks = ['# ' + w.name + (w.demo ? '（本地演练）' : ''), w.goal]
@@ -102,7 +124,12 @@ export function exportFile(w: Workflow, db: Store, target?: Step, history = fals
         q.reply || q.error || '暂无回复',
       )
     }
-  if (history) blocks.push(...w.materials.map(m => '## 资料 · ' + m.name + '\n\n' + m.content))
+  if (history)
+    blocks.push(
+      ...w.materials.map(
+        m => '## 资料 · ' + m.name + '\n\n' + (m.url ? '来源 · ' + m.url + '\n\n' : '') + m.content,
+      ),
+    )
   for (const s of target ? [target] : [...w.steps, ...(history ? w.archived : [])]) {
     blocks.push('## ' + (w.archived.includes(s) ? '已归档 · ' : '') + s.title + ' · ' + s.id)
     if (!w.archived.includes(s))

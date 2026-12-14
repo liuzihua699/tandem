@@ -115,6 +115,14 @@ function answer(w: Workflow, s: Step, user: string) {
     if (s.kind === 'accept') return '请核对接口取值、旧数据兼容与新订单回读结果。'
   }
   switch (s.kind) {
+    case 'repository':
+      return '## 演练仓库\n审批服务负责版本校验，回调携带单号和版本。这里是本地示例，未读取你的工程。'
+    case 'document':
+      return (
+        '## ' +
+        s.document?.name +
+        '\n\n演练示例。针对审批回调，按单号和版本匹配，保留旧记录，验证乱序与重复通知。'
+      )
     case 'read':
       return '## 文档中的现状\n员工需要修改已提交报销单的金额。审批通知包含单号和版本号。\n\n**待澄清**\n- 修改金额后是否必须重新送审？\n- 历史审批结果晚到时，按哪一版处理？'
     case 'meeting':
@@ -277,6 +285,7 @@ export function example(db: Store, load: Parameters<typeof compose>[3], scenario
     db.finish(w, run)
   }
   seed('read')
+  seed('repository')
   change(w, {
     type: 'approve',
     id: 'meeting',

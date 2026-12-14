@@ -6,6 +6,7 @@ import type { Agent, Probe, Result, Trace } from '../../shared/types.ts'
 import { Stream } from './stream.ts'
 
 export type Command = {
+  env?: NodeJS.ProcessEnv
   program: string
   args: string[]
   host: 'native' | 'wsl'
@@ -250,7 +251,10 @@ export function launch(command: Command, prompt: string, emit: (trace: Trace) =>
   const c = spawn(command.program, command.args, {
     cwd: command.cwd,
     stdio: 'pipe',
-    env: { ...envForChild(), ...(command.dshMode ? { DSH_PERMISSION_MODE: command.dshMode } : {}) },
+    env: {
+      ...(command.env ?? envForChild()),
+      ...(command.dshMode ? { DSH_PERMISSION_MODE: command.dshMode } : {}),
+    },
     windowsHide: true,
     windowsVerbatimArguments: command.verbatim,
     detached: process.platform !== 'win32',

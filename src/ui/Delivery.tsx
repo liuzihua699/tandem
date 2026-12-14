@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { DocumentLedger } from './Documents'
 import {
   ArrowRight,
   ArrowUpRight,
@@ -212,6 +213,7 @@ export function Delivery() {
             )
           })}
         </section>
+        <DocumentLedger />
         {!!clauses.length && spec && (
           <section className="delivery-section">
             <div className="row delivery-title">

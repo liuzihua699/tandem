@@ -42,7 +42,7 @@ function nativePaths(agent: Agent, override: string) {
   }
   return [...new Set(paths)].filter(p => existsSync(p) && (!win || /\.(exe|cmd|bat)$/i.test(p)))
 }
-function run(file: string, args: string[], verbatim?: boolean) {
+function run(file: string, args: string[], verbatim?: boolean, env?: NodeJS.ProcessEnv) {
   // WSL can cold-start here. DSH also runs both --version and --help in the same process.
   const timeout = file === wslProgram ? 45_000 : 20_000
   return new Promise<string>((resolve, reject) => {
@@ -51,7 +51,8 @@ function run(file: string, args: string[], verbatim?: boolean) {
       args,
       {
         windowsHide: true,
-        env: envForChild(),
+        env: env ?? envForChild(),
+        cwd: env?.HOME,
         timeout,
         maxBuffer: 256 * 1024,
         encoding: 'utf8',
@@ -79,14 +80,14 @@ function versionCheck(agent: Agent, version: string, help?: string) {
     ? { dshPermissionFlags: !!help?.includes('--permission-mode') && help.includes('--approval-policy') }
     : {}
 }
-async function native(agent: Agent, config: AgentConfig): Promise<Probe> {
+async function native(agent: Agent, config: AgentConfig, env?: NodeJS.ProcessEnv): Promise<Probe> {
   const list = nativePaths(agent, config.executable)
   let last = '未在系统路径找到 ' + agent
   for (const path of list.slice(0, 5))
     try {
       const exec = (args: string[]) => {
         const c = nativeCommand(path, args)
-        return run(c.program, c.args, c.verbatim)
+        return run(c.program, c.args, c.verbatim, env)
       }
       const version = versionOf(await exec(['--version'])) || ''
       const flags = versionCheck(
@@ -125,13 +126,15 @@ if [ "$2" = "dsh" ]; then "$p" --profile headless --help 2>&1; fi
   const flags = versionCheck(agent, version, text)
   return { agent, ok: true, host: 'wsl', distro: config.distro, path, version, ...flags }
 }
-export async function probe(agent: Agent, config: AgentConfig): Promise<Probe> {
+export async function probe(agent: Agent, config: AgentConfig, env?: NodeJS.ProcessEnv): Promise<Probe> {
+  if (env && (config.host !== 'native' || !isAbsolute(config.executable)))
+    throw Error('沙箱只允许运行独立安装的本机 CLI')
   const errors: string[] = []
   const shouldWsl =
     config.host === 'wsl' || (win && config.host === 'auto' && config.executable.startsWith('/'))
   if (!shouldWsl)
     try {
-      return await native(agent, config)
+      return await native(agent, config, env)
     } catch (e) {
       errors.push((e as Error).message)
     }
