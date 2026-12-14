@@ -1,3 +1,4 @@
+import { dingTalkId } from './dingtalk.ts'
 import type {
   Workflow,
   Blueprint,
@@ -703,6 +704,17 @@ export function change(w: Workflow, op: Action, settings: Settings = defaults) {
           url: item.url,
           sourceType: item.sourceType,
         })
+      break
+    }
+    case 'attachDingTalk': {
+      const item = w.materials.find(m => m.id === op.id)
+      if (!item || item.from || item.sourceType !== 'link' || item.url !== op.url || !dingTalkId(op.url))
+        throw Error('资料已变化，请关闭预览后重新读取')
+      if (!op.content.trim() || op.content.length > 150000) throw Error('请检查正文，最多 15 万字符')
+      if (w.materials.reduce((n, m) => n + (m === item ? op.content.length : m.content.length), 0) > 420000)
+        throw Error('本流程资料超过 42 万字符，未保存正文')
+      resetSteps(w, inputDependents(w, false, item.phase), '钉钉资料已补充正文')
+      Object.assign(item, { content: op.content, sourceType: 'web', at: now() })
       break
     }
     case 'removeMaterial':

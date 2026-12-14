@@ -3,6 +3,7 @@ import { Bot as BotIcon, ChevronDown, RefreshCcw, SlidersHorizontal } from 'luci
 import { agents, names } from '../shared/types'
 import type { Agent, Bot, AgentConfig, Settings } from '../shared/types'
 import { allBots, builtinBots, isBuiltin, profileName } from '../shared/bots'
+import { sandboxTools } from '../shared/dingtalk'
 import { catalog } from '../shared/catalog'
 import { AgentIcon, api, useStudio, cn, IconButton, Select } from './ui'
 
@@ -43,7 +44,8 @@ export function SandboxSelect({
       {selected && (
         <small>
           使用「{selected.name}」的 {selected.skills.length + (selected.localSkills?.length ?? 0)} 项技能和{' '}
-          {selected.servers.length} 个托管 MCP，忽略节点及角色的附加技能。
+          {sandboxTools(selected).length} 个托管 MCP{selected.dingTalk ? '（含钉钉只读）' : ''}
+          ，忽略节点及角色的附加技能。
         </small>
       )}
       {missing && <small className="red">此沙箱不可用。请选择其他环境，当前任务不会改用个人配置。</small>}

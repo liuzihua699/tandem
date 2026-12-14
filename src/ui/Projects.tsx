@@ -15,9 +15,22 @@ import {
   ShieldCheck,
 } from 'lucide-react'
 import type { Source } from '../shared/types'
+import { dingTalkId } from '../shared/dingtalk'
 import { TemplatePicker } from './Templates'
 import { inputDependents, stagesOf } from '../shared/workflow'
-import { Button, IconButton, Modal, Select, CopyButton, cn, useStudio, api, when, chars } from './ui'
+import {
+  Button,
+  IconButton,
+  Modal,
+  Markdown,
+  Select,
+  CopyButton,
+  cn,
+  useStudio,
+  api,
+  when,
+  chars,
+} from './ui'
 import { Upload, total, ExtraRoots, RepositoryPath, sourceTitle } from './Intake'
 export function NewFlow({ template }: { template?: string }) {
   const { open, sync, toast, templates, defaultTemplate } = useStudio()
@@ -410,28 +423,98 @@ export function AddMaterial({ initial }: { initial?: number }) {
   )
 }
 export function Article({ id }: { id?: string }) {
-  const { flow: w, open } = useStudio()
+  const { flow: w, open, act, toast, confirm } = useStudio()
   const doc = w.materials.find(m => m.id === id)
+  const [busy, wait] = useState(false)
+  const [error, fail] = useState('')
+  const [preview, show] = useState<{ id: string; url: string; content: string }>()
+  const ding = !!doc && !doc.from && doc.sourceType === 'link' && !!dingTalkId(doc.url)
+  const body = ding && preview?.id === doc?.id && preview?.url === doc?.url ? preview?.content : undefined
+  const close = () => open(null)
+  async function read() {
+    if (busy || !ding || !doc?.url) return
+    wait(true)
+    fail('')
+    try {
+      const result = await api<Source>({ cmd: 'readDingTalk', url: doc.url })
+      show({ id: doc.id, url: doc.url, content: result.content })
+    } catch (e) {
+      fail((e as Error).message)
+    } finally {
+      wait(false)
+    }
+  }
+  async function save() {
+    if (busy || !body || !doc?.url) return
+    const affected = inputDependents(w, false, doc.phase)
+    if (affected.some(s => s.status === 'running')) {
+      fail('关联节点正在运行，请等待完成或手动停止后再保存。')
+      return
+    }
+    const count = affected.filter(s => s.status !== 'idle').length
+    if (
+      count &&
+      !(await confirm({
+        title: '保存钉钉正文？',
+        body: '将更新这份资料，' + count + ' 个已有进展的相关节点需要重新执行。保留原链接、历史和工程文件。',
+        ok: '确认保存',
+      }))
+    )
+      return
+    wait(true)
+    try {
+      await act({ type: 'attachDingTalk', id: doc.id, url: doc.url, content: body })
+      close()
+      toast('已保存钉钉正文，可以重新运行研读节点')
+    } catch (e) {
+      fail((e as Error).message)
+    } finally {
+      wait(false)
+    }
+  }
   return (
     <Modal
       title={doc?.name || '需求资料'}
       size="large article"
       icon={FileText}
-      onClose={() => open(null)}
+      onClose={close}
+      footer={
+        ding && (
+          <>
+            <span className="grow hint">
+              {body
+                ? chars(body) + ' · 尚未保存'
+                : busy
+                  ? '正在通过钉钉 MCP 读取…'
+                  : '仅保存链接，未读取正文'}
+            </span>
+            <Button onClick={close}>{body ? '放弃预览' : '关闭'}</Button>
+            {body ? (
+              <Button className="primary" disabled={busy} onClick={save}>
+                保存正文
+              </Button>
+            ) : (
+              <Button className="primary" disabled={busy} onClick={read}>
+                {busy ? '正在读取…' : '用钉钉 MCP 读取正文'}
+              </Button>
+            )}
+          </>
+        )
+      }
       sub={
         doc
           ? (doc.phase === undefined ? '全流程' : stagesOf(w)[doc.phase]) +
             ' · ' +
             when(doc.at) +
             ' · ' +
-            chars(doc.content)
+            (ding ? '钉钉文档' : chars(doc.content))
           : ''
       }
     >
       {doc?.url && (
         <div className="decision">
           <div className="grow">
-            <b>{sourceTitle(doc)}</b>
+            <b>{body ? '钉钉正文 · 预览中' : busy && ding ? '正在读取钉钉文档…' : sourceTitle(doc)}</b>
             <p className="path">{doc.url}</p>
           </div>
           <CopyButton text={doc.url} />
@@ -448,10 +531,31 @@ export function Article({ id }: { id?: string }) {
           </div>
         </div>
       )}
-      {doc && (
+      {ding && (
+        <div className="ding-summary">
+          <ShieldCheck size={16} />
+          <p>
+            {body
+              ? '仅供预览。保存后，接收这份资料的节点将使用当前正文，后续无需访问钉钉。'
+              : '通过本机 Codex 中的 dingtalk-doc 只读预览。读取不会启动模型，保存前不会改变需求。也可以给节点选择开启钉钉文档的 Codex 沙箱，在运行时读取。'}
+          </p>
+        </div>
+      )}
+      {error && (
+        <div role="alert" className="warning-block">
+          {error}
+        </div>
+      )}
+      {doc && (!ding || body) && (
         <div className="trace-block">
-          <pre>{doc.content}</pre>
-          <CopyButton text={doc.content} />
+          {body || (doc.sourceType === 'web' && dingTalkId(doc.url)) ? (
+            <div className="ding-article">
+              <Markdown text={body ?? doc.content} document />
+            </div>
+          ) : (
+            <pre>{doc.content}</pre>
+          )}
+          <CopyButton text={body ?? doc.content} />
         </div>
       )}
     </Modal>

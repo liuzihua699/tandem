@@ -45,7 +45,7 @@ export function Overlays({ mode }: { mode: Overlay }) {
     case 'project':
       return <Project />
     case 'article':
-      return <Article id={mode.id} />
+      return <Article key={mode.id} id={mode.id} />
     case 'plan':
       return <Plan />
     case 'settings':

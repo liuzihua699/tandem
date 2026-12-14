@@ -134,6 +134,14 @@ export function nativeCommand(path: string, args: string[]) {
   // The shell receives only fixed CLI switches, a validated model id, and the path to a user-selected npm shim.
   if (/["%!^&|<>\r\n]/.test(path)) throw Error('请使用无特殊字符的 CLI 路径或 .exe')
   const encoded = args.map((a, i) => {
+    // Fixed, generated Codex overrides only. Keep the general model/argument allow-list intact.
+    if (
+      args[i - 1] === '-c' &&
+      /^mcp_servers\.dingtalk-doc\.(?:url=http:\/\/127\.0\.0\.1:\d{1,5}\/mcp|bearer_token_env_var=TANDEM_DINGTALK_SESSION_TOKEN|required=true)$/.test(
+        a,
+      )
+    )
+      return a
     if (
       args[i - 1] === '--patch' &&
       win32.isAbsolute(a) &&

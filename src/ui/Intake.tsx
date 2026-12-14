@@ -10,15 +10,20 @@ import {
   GitBranch,
   ArrowDownToLine,
 } from 'lucide-react'
+import { dingTalkId, isAliDocs, documentUrl } from '../shared/dingtalk'
 import { webUrl, type Source } from '../shared/types'
 import { Button, IconButton, api, chars, useStudio, cn } from './ui'
 
 export const total = (docs: Source[]) => docs.reduce((sum, item) => sum + item.content.length, 0)
-export function sourceTitle(m: Pick<Source, 'sourceType'>) {
+export function sourceTitle(m: Pick<Source, 'sourceType' | 'url'>) {
   return m.sourceType === 'link'
-    ? '仅链接 · 未读取正文'
+    ? dingTalkId(m.url)
+      ? '钉钉链接 · 未读取正文'
+      : '仅链接 · 未读取正文'
     : m.sourceType === 'web'
-      ? '网页快照'
+      ? dingTalkId(m.url)
+        ? '钉钉正文快照'
+        : '网页快照'
       : m.sourceType === 'paste'
         ? '粘贴正文'
         : '文件'
@@ -43,6 +48,7 @@ export function Upload({
   const [snapshot, preview] = useState<Source>()
   const [error, fail] = useState('')
   const parsed = webUrl.safeParse(url)
+  const ding = mode === 'web' && isAliDocs(parsed.data)
   const valid = mode === 'paste' ? !!content.trim() : parsed.success
   function close() {
     change(undefined)
@@ -85,7 +91,9 @@ export function Upload({
     wait(true)
     fail('')
     try {
-      const page = await api<Source>({ cmd: 'readUrl', url: parsed.data })
+      const page = await api<Source>(
+        ding ? { cmd: 'readDingTalk', url: parsed.data } : { cmd: 'readUrl', url: parsed.data },
+      )
       preview(page)
       write(page.content)
       if (!name.trim()) label(page.name)
@@ -96,7 +104,7 @@ export function Upload({
     }
   }
   function attach() {
-    const address = mode === 'web' && parsed.success ? parsed.data : undefined
+    const address = mode === 'web' && parsed.success ? documentUrl(parsed.data) : undefined
     const text = content.trim()
     const sourceType = text ? (snapshot && text === snapshot.content ? 'web' : 'paste') : 'link'
     add([
@@ -168,13 +176,15 @@ export function Upload({
                 />
                 <Button disabled={!valid || busy} onClick={read}>
                   <ArrowDownToLine size={14} />
-                  {busy ? '读取中…' : '读取正文'}
+                  {busy ? '读取中…' : ding ? '用钉钉 MCP 读取' : '读取正文'}
                 </Button>
               </div>
               {!!url && !valid && <small className="red">请填写完整的 http:// 或 https:// 地址</small>}
               {error && <small className="red">{error}</small>}
               <p className="hint">
-                公开网页可先读取预览。需登录的文档可粘贴正文或只添加链接。地址将提供给相关 Bot，请勿包含凭据。
+                {ding
+                  ? '通过本机 Codex 登记的 dingtalk-doc 只读预览。加入资料后，相关节点都能使用正文。仅添加链接时，可在 Codex 沙箱中启用钉钉文档。'
+                  : '公开网页可先读取预览。需登录的文档可粘贴正文或只添加链接。地址将提供给相关 Bot，请勿包含凭据。'}
               </p>
             </>
           )}

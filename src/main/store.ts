@@ -124,10 +124,27 @@ export class Store {
   }
   get settings(): Settings {
     const raw = this.option('settings')
-    return raw ? settingsSchema.parse(JSON.parse(raw)) : structuredClone(defaults)
+    if (!raw) return structuredClone(defaults)
+    const data = JSON.parse(raw)
+    const grants = new Set<string>(Array.isArray(data.dingTalkSandboxes) ? data.dingTalkSandboxes : [])
+    if (grants.size && Array.isArray(data.sandboxes))
+      for (const box of data.sandboxes) if (grants.has(box.id)) box.dingTalk = true
+    return settingsSchema.parse(data)
   }
   set settings(s: Settings) {
-    this.setOption('settings', JSON.stringify(s))
+    // 1.4.0 strictly validates sandbox entries, but ignores extra top-level keys.
+    // Keep the opt-in list in this same atomic record. An older client saving settings
+    // drops the grants, safely returning to the disabled state.
+    const dingTalkSandboxes = s.sandboxes.filter(b => b.dingTalk).map(b => b.id)
+    const sandboxes = s.sandboxes.map(box => ({ ...box, dingTalk: undefined }))
+    this.setOption(
+      'settings',
+      JSON.stringify({
+        ...s,
+        sandboxes,
+        dingTalkSandboxes: dingTalkSandboxes.length ? dingTalkSandboxes : undefined,
+      }),
+    )
   }
   get last() {
     return this.option('last')

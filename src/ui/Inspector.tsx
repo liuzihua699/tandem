@@ -1,5 +1,6 @@
 import { DocumentsBar } from './Documents'
-import { confirmsDocuments, workspaceOf } from '../shared/workflow'
+import { dingTalkId } from '../shared/dingtalk'
+import { confirmsDocuments, workspaceOf, materialsFor } from '../shared/workflow'
 import { useState, useEffect, useRef } from 'react'
 import {
   ArrowUp,
@@ -109,6 +110,11 @@ export function Inspector() {
   }, [s.runId])
   const deps = blockers(w, s)
   const onAir = s.status === 'running'
+  const dingDocs =
+    s.kind === 'read' && !w.demo
+      ? materialsFor(w, s).filter(m => m.sourceType === 'link' && dingTalkId(m.url))
+      : []
+  const hasDingBox = settings.sandboxes.some(b => b.dingTalk)
   return (
     <section className="inspector" aria-label="节点详情">
       <div className="inspector-heading">
@@ -167,6 +173,37 @@ export function Inspector() {
           </button>
         ))}
       </div>
+      {tab === 'chat' && !!dingDocs.length && !onAir && s.status !== 'done' && (
+        <div className={cn('ding-notice', box?.dingTalk && 'enabled')}>
+          <div className="row">
+            <FileText size={15} />
+            <b className="grow">
+              {dingDocs.length} 份钉钉文档 · {box?.dingTalk ? '运行时只读' : '仅有链接'}
+            </b>
+            <button
+              className="text-action"
+              onClick={() =>
+                open(
+                  hasDingBox && !box?.dingTalk
+                    ? { name: 'assign', id: s.id }
+                    : { name: 'settings', tab: 'sandboxes' },
+                )
+              }
+            >
+              {hasDingBox && !box?.dingTalk ? '选择沙箱' : '配置沙箱'}
+            </button>
+          </div>
+          <div className="ding-files">
+            {dingDocs.map(m => (
+              <button key={m.id} title={m.name} onClick={() => open({ name: 'article', id: m.id })}>
+                <span className="grow ellipsis">{m.name}</span>
+                <span>查看并读取正文</span>
+                <ChevronRight size={13} />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {onAir && <Running run={list.find(r => r.id === s.runId)} last={lastTrace} />}
       {tab === 'events' ? (
         <Activity runs={list} active={activeRun} />

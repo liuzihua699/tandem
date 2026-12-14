@@ -280,7 +280,7 @@ export function CopyButton({ text }: { text: string }) {
     </IconButton>
   )
 }
-export function Markdown({ text }: { text: string }) {
+export function Markdown({ text, document = false }: { text: string; document?: boolean }) {
   return (
     <div className="markdown">
       <ReactMarkdown
@@ -295,7 +295,7 @@ export function Markdown({ text }: { text: string }) {
           pre: ({ children }) => <pre>{children}</pre>,
         }}
       >
-        {displayText(text)}
+        {document ? text : displayText(text)}
       </ReactMarkdown>
     </div>
   )

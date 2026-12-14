@@ -24,6 +24,7 @@ import {
   sandboxSchema,
   localSkillSchema,
 } from '../shared/types'
+import { sandboxTools } from '../shared/dingtalk'
 import { catalog, packageSpec } from '../shared/catalog'
 import { matt } from '../shared/prompts'
 import { AgentSelect } from './Agents'
@@ -34,6 +35,66 @@ type Props = {
   busy: string
   setBusy: (v: string) => void
   save: (v: Settings) => Promise<void>
+}
+function DingTalkOption({
+  enabled,
+  toggle,
+  setBusy,
+}: {
+  enabled: boolean
+  toggle: (v: boolean) => void
+  setBusy: (key: string) => void
+}) {
+  const [state, mark] = useState<'idle' | 'busy' | 'ok' | 'error'>('idle')
+  const [message, setMessage] = useState('')
+  async function check() {
+    setBusy('dingtalk')
+    mark('busy')
+    setMessage('')
+    try {
+      const info = await api<{ mapped: boolean }>({ cmd: 'checkDingTalk' })
+      mark('ok')
+      setMessage(
+        '找到 get_document_content' +
+          (info.mapped ? ' · 已适配 WSL 路径' : '') +
+          '。具体文档权限以读取结果为准。',
+      )
+    } catch (e) {
+      mark('error')
+      setMessage((e as Error).message)
+    } finally {
+      setBusy('')
+    }
+  }
+  return (
+    <div className={cn('ding-option', enabled && 'enabled')}>
+      <div className="row">
+        <label className="grow check-item">
+          <input
+            type="checkbox"
+            aria-label="钉钉文档只读"
+            checked={enabled}
+            onChange={e => toggle(e.target.checked)}
+          />
+          <b>钉钉文档</b>
+          <span className="ding-tag">只读</span>
+        </label>
+        <Button className="small" onClick={check}>
+          <RefreshCw size={13} />
+          {state === 'busy' ? '检测中…' : '检测钉钉 MCP'}
+        </Button>
+      </div>
+      <p className="hint">
+        使用本机 Codex 登记的
+        dingtalk-doc。仅能读取当前节点收到的钉钉链接，或本轮对话里你发的链接。无需填写密钥。
+      </p>
+      {!!message && (
+        <p role="status" className={state === 'error' ? 'red' : 'ding-ok'}>
+          {message}
+        </p>
+      )}
+    </div>
+  )
 }
 export function Sandboxes({ value, busy, setBusy, save }: Props) {
   const { confirm, toast, newChat } = useStudio()
@@ -61,6 +122,10 @@ export function Sandboxes({ value, busy, setBusy, save }: Props) {
   }
   async function store() {
     if (!draft || busy) return
+    if (draft.dingTalk && draft.servers.some(s => s.name.trim().toLowerCase() === 'dingtalk-doc')) {
+      fail('钉钉文档已占用 dingtalk-doc，请更换自定义 MCP 的名称。')
+      return
+    }
     const parsed = sandboxSchema.safeParse(draft)
     if (!parsed.success) {
       fail(
@@ -77,8 +142,9 @@ export function Sandboxes({ value, busy, setBusy, save }: Props) {
     const create = !existing && installed !== box.id
     const mcpChanged =
       !!box.servers.length && JSON.stringify(existing?.servers) !== JSON.stringify(box.servers)
+    const grantDingTalk = box.dingTalk && !existing?.dingTalk
     if (
-      (create || mcpChanged) &&
+      (create || mcpChanged || grantDingTalk) &&
       !(await confirm({
         title: create ? '安装独立的 ' + names[box.agent] + '？' : '信任这些 MCP 服务？',
         body: [
@@ -90,6 +156,9 @@ export function Sandboxes({ value, busy, setBusy, save }: Props) {
               '。' +
               (catalog[box.agent].scripts ? '此包会执行安装脚本。' : '不会运行安装脚本。') +
               '需单独登录。'
+            : '',
+          grantDingTalk
+            ? '启用钉钉文档只读权限。Tandem 将调用本机 Codex 中已登记的 dingtalk-doc 脚本，仅向沙箱提供 get_document_content。正文将提供给所选模型。请确认你信任该服务和模型。'
             : '',
           mcpChanged
             ? '仅连接你信任的服务。MCP 可能读取任务内容或在 CLI 权限之外操作外部资源。\n' +
@@ -205,7 +274,7 @@ export function Sandboxes({ value, busy, setBusy, save }: Props) {
                 label="沙箱 Agent"
                 value={box.agent}
                 disabled={!!existing || installed === box.id}
-                change={a => update({ agent: a!, servers: [] })}
+                change={a => update({ agent: a!, servers: [], dingTalk: undefined })}
               />
             </label>
           </div>
@@ -297,7 +366,7 @@ export function Sandboxes({ value, busy, setBusy, save }: Props) {
           {box.agent === 'codex' ? (
             <div>
               <div className="row">
-                <b className="grow">MCP 服务 · {box.servers.length}</b>
+                <b className="grow">MCP 服务 · {sandboxTools(box).length}</b>
                 <Button
                   className="small"
                   disabled={box.servers.length >= 12}
@@ -307,8 +376,13 @@ export function Sandboxes({ value, busy, setBusy, save }: Props) {
                   添加 MCP
                 </Button>
               </div>
+              <DingTalkOption
+                enabled={!!box.dingTalk}
+                toggle={dingTalk => update({ dingTalk: dingTalk || undefined })}
+                setBusy={setBusy}
+              />
               <p className="hint">
-                默认不添加服务。仅支持 Streamable HTTP，使用 HTTPS 或本机地址。请勿填写密钥。
+                其他服务可通过「添加 MCP」配置 Streamable HTTP。请使用 HTTPS 或本机地址，勿填写密钥。
               </p>
               {box.servers.map((s, i) => (
                 <div className="row mcp-entry" key={i}>
@@ -381,7 +455,10 @@ export function Sandboxes({ value, busy, setBusy, save }: Props) {
           <Box size={19} />
           <div>
             <b>从一份干净的 Codex 开始</b>
-            <p>例如为 CR 创建只带 code-review 的沙箱。个人配置、登录目录和已装的 MCP 都不会复制进来。</p>
+            <p>
+              可为需求研读勾选 domain-modeling 和「钉钉文档」，也可为 CR 只选
+              code-review。个人配置和登录目录不会复制进来。
+            </p>
           </div>
         </div>
       )}
@@ -409,7 +486,8 @@ export function Sandboxes({ value, busy, setBusy, save }: Props) {
           </div>
           <p>
             {names[box.agent]} · {box.skills.length + (box.localSkills?.length ?? 0)} 项技能 ·{' '}
-            {box.servers.length} 个托管 MCP · {linked(box).length} 个关联设置
+            {sandboxTools(box).length} 个托管 MCP{box.dingTalk ? '（含钉钉只读）' : ''} · {linked(box).length}{' '}
+            个关联设置
           </p>
           {checked[box.id] && <small>{checked[box.id]}</small>}
           <div className="row">

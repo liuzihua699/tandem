@@ -166,12 +166,17 @@ export const sandboxSchema = z
       .array(z.enum(skills))
       .max(skills.length)
       .refine(v => new Set(v).size === v.length),
+    dingTalk: z.boolean().optional(),
     servers: z
       .array(serverSchema)
       .max(12)
       .refine(v => new Set(v.map(s => s.name.toLowerCase())).size === v.length),
   })
-  .refine(v => v.agent === 'codex' || !v.servers.length, '内置 MCP 管理仅支持 Codex')
+  .refine(v => v.agent === 'codex' || (!v.servers.length && !v.dingTalk), '内置 MCP 管理仅支持 Codex')
+  .refine(
+    v => !v.dingTalk || !v.servers.some(s => s.name.toLowerCase() === 'dingtalk-doc'),
+    '钉钉只读服务已占用 dingtalk-doc 名称',
+  )
 export type Sandbox = z.infer<typeof sandboxSchema>
 export const settingsSchema = z.object({
   agents: z.object(byAgent),
@@ -492,6 +497,7 @@ export const actionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project'), name: label, goal: text, repositories }),
   z.object({ type: z.literal('material'), ...materialFields, phase: phaseSchema.optional() }),
   z.object({ type: z.literal('materials'), items: materialsSchema.min(1), phase: phaseSchema.optional() }),
+  z.strictObject({ type: z.literal('attachDingTalk'), id, url: webUrl, content: text.min(1) }),
   z.object({ type: z.literal('removeMaterial'), id }),
   z.object({
     type: z.literal('layout'),
@@ -583,6 +589,8 @@ export type Notice =
   | { kind: 'refresh'; flow?: string }
   | { kind: 'trace'; flow: string; node: string; runId: string; event: Trace }
 export const requestSchema = z.discriminatedUnion('cmd', [
+  z.strictObject({ cmd: z.literal('checkDingTalk') }),
+  z.strictObject({ cmd: z.literal('readDingTalk'), url: webUrl }),
   z.object({ cmd: z.literal('readUrl'), url: webUrl }),
   z.object({ cmd: z.literal('installSandbox'), value: sandboxSchema }),
   z.object({

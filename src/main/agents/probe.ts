@@ -14,7 +14,7 @@ const versionOf = (text: string) =>
     .map(l => l.trim())
     .find(l => /\d+\.\d+/.test(l) && !l.includes('WARNING'))
     ?.slice(0, 140)
-function nativePaths(agent: Agent, override: string) {
+export function nativePaths(agent: Agent | 'node', override = '') {
   if (override && isAbsolute(override)) return [override]
   const name = override || agent
   const locations = [

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { names } from '../shared/types'
 import type { RunInfo, Run, Trace, Preview, ChangedFile } from '../shared/types'
+import { sandboxTools } from '../shared/dingtalk'
 import { executor, isWrite, materialsFor, upstream } from '../shared/workflow'
 import { matt } from '../shared/prompts'
 import {
@@ -331,7 +332,7 @@ export function Context({ runs, active }: Props) {
               ) || '未注入技能'}
             </dd>
             <dt>托管 MCP</dt>
-            <dd>{environment?.servers.map(m => m.name).join('、') || '无'}</dd>
+            <dd>{sandboxTools(environment).join('、') || '无'}</dd>
           </>
         )}
         {!sandbox && s.skill && (

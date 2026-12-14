@@ -3,6 +3,9 @@ import { isAbsolute, normalize, sep, join, dirname } from 'node:path'
 import { assignment, botSummary, botOf } from '../shared/bots.ts'
 import { temporaryDshModel } from './agents/dsh.ts'
 import { AgentSandboxes } from './agents/sandbox.ts'
+import { openDingTalk } from './agents/dingtalk.ts'
+import { startDingTalkSession, sessionEnv } from './agents/dingtalk-session.ts'
+import { chatDocumentIds, dingTalkLinks, sandboxTools, missingDingTalk } from '../shared/dingtalk.ts'
 import { cautious } from '../shared/catalog.ts'
 import type { Store } from './store.ts'
 import {
@@ -23,6 +26,7 @@ import {
   finishMerge,
   blockers,
   workspaceOf,
+  materialsFor,
   sandboxOf,
 } from '../shared/workflow.ts'
 import { Spaces } from './spaces.ts'
@@ -574,6 +578,7 @@ export class Engine {
     let cwd = workspaceOf(w, s)
     let reviewed: string | undefined
     let patch: ReturnType<typeof temporaryDshModel> | undefined
+    let ding: Awaited<ReturnType<typeof startDingTalkSession>> | undefined
     let result: Result, baseline: Awaited<ReturnType<typeof workingTree>> | undefined
     try {
       const agent = r.agent
@@ -607,7 +612,7 @@ export class Engine {
               '已选择技能 · ' +
               ([...box.skills, ...(box.localSkills ?? []).map(k => k.name)].join('、') || '无') +
               '\n托管 MCP · ' +
-              (box.servers.map(s => s.name).join('、') || '无'),
+              (sandboxTools(box).join('、') || '无'),
             at: Date.now(),
           })
         }
@@ -640,7 +645,38 @@ export class Engine {
         }
         if (agent === 'dsh' && r.model) patch = temporaryDshModel(r.model)
         const args = cliArgs(agent, r.model, isWrite(s), p.version, !!w.chat && !w.chat.bound, patch?.path)
-        const cmd = makeCommand(p, cwd, args, settings.timeout * 60 * 1000)
+        const ids = task.consulting ? [] : w.chat ? chatDocumentIds(user) : dingTalkLinks(materialsFor(w, s))
+        if (ids.length && s.kind === 'read' && missingDingTalk(box))
+          throw Error(
+            '当前沙箱未启用钉钉文档。请在需求资料中读取并保存正文，或为节点分配已开启钉钉文档的 Codex 沙箱。',
+          )
+        if (box?.dingTalk && ids.length && isolated && agent === 'codex') {
+          const controller = new AbortController()
+          task.stop = () => controller.abort()
+          const client = await openDingTalk(controller.signal)
+          ding = await startDingTalkSession(
+            ids,
+            (chars, ordinal) =>
+              emit({
+                kind: 'status',
+                title: '钉钉 MCP 已读取正文',
+                detail: '第 ' + ordinal + ' 份 · ' + chars.toLocaleString() + ' 字符 · get_document_content',
+                at: Date.now(),
+              }),
+            client,
+          )
+          if (task.cancelled) throw Error('已停止')
+          isolated.env[sessionEnv] = ding.token
+          emit({
+            kind: 'status',
+            title: '钉钉文档 · 只读',
+            detail:
+              '本轮仅授权 ' + new Set(ids).size + ' 份文档' + (client.mapped ? ' · 已适配 WSL 路径' : ''),
+            at: Date.now(),
+          })
+        }
+        const cmd = makeCommand(p, cwd, ding ? [...ding.args, ...args] : args, settings.timeout * 60 * 1000)
+        if (ding) cmd.display = [p.path, ...args].join(' ')
         if (isolated) cmd.env = isolated.env
         r.host = box ? '沙箱 · ' + box.name : p.host === 'wsl' ? 'WSL ' + (p.distro || '默认发行版') : '本机'
         r.command = cmd.display || [p.path, ...args].join(' ')
@@ -656,6 +692,14 @@ export class Engine {
       this.db.setRun(r)
       task.stop = job.cancel
       result = await job.result
+      if (ding && s.kind === 'read' && result.status === 'success' && !ding.complete()) {
+        result = {
+          status: 'error',
+          text: '',
+          error:
+            '未通过钉钉 MCP 读全本节点的文档，研读已暂停。请检查授权或在需求资料中读取并保存正文后重试。',
+        }
+      }
       if (reviewed && s.space && result.status === 'success') {
         const patch = await this.storage().preview(w.root, s.space)
         if (patch.digest !== reviewed) throw Error('审查期间隔离区发生变化，请重新审查')
@@ -669,6 +713,7 @@ export class Engine {
     } catch (err) {
       result = { status: 'error', text: '', error: cleanLog(message(err)) }
     } finally {
+      ding?.close()
       patch?.dispose()
     }
     if (baseline && !this.closed) {

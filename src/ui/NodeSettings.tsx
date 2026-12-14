@@ -68,6 +68,9 @@ export function Assign({ s }: { s: Step }) {
           <Button className="subtle" onClick={() => open({ name: 'settings', tab: 'agents' })}>
             执行器设置
           </Button>
+          <Button className="subtle" onClick={() => open({ name: 'settings', tab: 'sandboxes' })}>
+            管理沙箱
+          </Button>
           <span className="grow" />
           <Button onClick={close}>取消</Button>
           <Button className="primary" disabled={s.status === 'running'} onClick={save}>
