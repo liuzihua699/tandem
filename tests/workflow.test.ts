@@ -80,8 +80,23 @@ function signed() {
   return w
 }
 const tickets = [
-  { id: 'T1', title: '修改金额', covers: [1], brief: '修改保存与重提', criteria: ['生成新版本'], after: [] },
-  { id: 'T2', title: '审批', brief: '隔离旧结果', criteria: ['仍待审'], after: ['T1'] },
+  {
+    id: 'T1',
+    strategy: 'implementation' as const,
+    title: '修改金额',
+    covers: [1],
+    brief: '修改保存与重提',
+    criteria: ['生成新版本'],
+    after: [],
+  },
+  {
+    id: 'T2',
+    strategy: 'implementation' as const,
+    title: '审批',
+    brief: '隔离旧结果',
+    criteria: ['仍待审'],
+    after: ['T1'],
+  },
 ]
 test('任务按指定依赖拆成独立的测试、实现、审查节点。拒绝环并把审查意见回流到实现', () => {
   const w = signed()

@@ -26,7 +26,7 @@ import {
   needsVerdict,
   verdict,
 } from '../shared/workflow'
-import { parsePlan, stepCount, strategyName, waves } from '../shared/tickets'
+import { parsePlan, proposal, taskIssue, strategyName, waves } from '../shared/tickets'
 import {
   Button,
   CopyButton,
@@ -402,21 +402,22 @@ export function Output() {
   )
 }
 function PlanPreview({ raw }: { raw: string }) {
+  const { flow } = useStudio()
   try {
-    const tickets = parsePlan(raw)
+    const tickets = flow.demo ? parsePlan(raw) : proposal(raw)
+    const issue = flow.demo ? '' : taskIssue(tickets)
     return (
       <>
         <div className="decision">
           <GitFork size={19} />
           <div>
-            <b>
-              {tickets.length} 个任务 · {stepCount(tickets)} 个基础执行节点
-            </b>
+            <b>{tickets.length} 项任务 · 按交付结果展开</b>
             <p>
               按依赖分为 {waves(tickets).length} 层，可先启动 {waves(tickets)[0].length} 项。
             </p>
           </div>
         </div>
+        {issue && <div className="warning-block">{issue} 可在确认前编辑或重新拆分。</div>}
         {tickets.map(t => (
           <div key={t.id} className="ticket-intro">
             <b>

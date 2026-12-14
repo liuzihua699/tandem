@@ -5,9 +5,18 @@ import { useStudio } from './ui'
 import { AgentSelect, BotSelect, ModelField } from './Agents'
 import { assignment } from '../shared/bots'
 
-export function RolePicker({ value, update }: { value: Roles; update: (v: Roles) => void }) {
+export function RolePicker({
+  value,
+  update,
+  allowed,
+}: {
+  value: Roles
+  update: (v: Roles) => void
+  allowed?: Set<Role | 'merge'>
+}) {
   const { settings } = useStudio()
-  const entries = roles.filter(k => value[k])
+  const available = roles.filter(k => !allowed || allowed.has(k))
+  const entries = available.filter(k => value[k])
   function change(k: Role, agent?: Agent, model?: string) {
     const next = { ...value }
     if (agent) {
@@ -31,7 +40,7 @@ export function RolePicker({ value, update }: { value: Roles; update: (v: Roles)
       </summary>
       <div className="roles-body">
         <p className="hint">为下一批节点指定 Bot。分工优先于单项任务，已生成的节点保持原配置。</p>
-        {roles.map(k => {
+        {available.map(k => {
           const agent = value[k]?.agent
           return (
             <div className="role-line" key={k}>
@@ -74,7 +83,9 @@ export function RolePicker({ value, update }: { value: Roles; update: (v: Roles)
           )
         })}
         <p className="hint">
-          例如，让 Codex 负责实现，交给 Claude Code 独立审查。调研任务的第二步也使用「审查与复核」配置。
+          {available.includes('review')
+            ? '可以把实施和独立审查分配给不同的 Bot。'
+            : '同一任务由一个 Bot 连续完成实施、自查和测试。'}
         </p>
       </div>
     </details>

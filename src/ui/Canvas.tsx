@@ -15,6 +15,7 @@ import {
   ConnectionLineType,
 } from '@xyflow/react'
 import type { Node, Edge, NodeProps, Connection, OnNodeDrag, XYPosition, EdgeProps } from '@xyflow/react'
+import { partTitle, projectGraph, visibleSteps, workTitle, taskGraph } from '../shared/task-graph'
 import { useCanvasView } from './useCanvasView'
 import { elk } from './layout'
 import { fanLayout, smallCard } from './fan-layout'
@@ -79,7 +80,7 @@ function Card({ data }: NodeProps<GraphNode>) {
   const s = data.step ? w.steps.find(n => n.id === data.step?.id) : undefined
   if (data.step && !s) return null
   if (data.heading !== undefined) {
-    const group = w.steps.filter(s => s.phase === data.heading)
+    const group = visibleSteps(w).filter(s => s.phase === data.heading)
     return (
       <button className="phase-title nodrag" onClick={() => changePhase(data.heading!)}>
         <b>{String(data.heading + 1).padStart(2, '0')}</b>
@@ -140,7 +141,7 @@ function Card({ data }: NodeProps<GraphNode>) {
         <div className="grow">
           <h3 className="ellipsis" title={ticket ? ticket.title + ' · ' + s.title : s.title}>
             {data.overview && ticket ? ticket.id + ' · ' : ''}
-            {repo && /^代码仓库 \d+ · /.test(s.title) ? s.title.split(' · ')[0] : s.title}
+            {repo && /^代码仓库 \d+ · /.test(s.title) ? s.title.split(' · ')[0] : workTitle(w, s)}
           </h3>
           <div
             className="flow-meta ellipsis"
@@ -151,7 +152,7 @@ function Card({ data }: NodeProps<GraphNode>) {
               : s.document
                 ? s.document.brief || '独立起草与确认'
                 : ticket
-                  ? ticket.id + ' · ' + ticket.title
+                  ? ticket.id + ' · ' + partTitle(s, ticket)
                   : s.kind === 'custom' && s.prompt
                     ? s.prompt
                     : STEP[s.kind].role}
@@ -317,7 +318,7 @@ export function Toolbar() {
       }
       const target = nextStep(w)
       focus(target.id)
-      toast('请先处理「' + target.title + '」')
+      toast('请先处理「' + workTitle(w, target) + '」')
       return
     }
     if (!w.demo && !w.writeAllowed && candidates.some(isWrite)) {
@@ -357,7 +358,11 @@ export function Toolbar() {
         <strong className="ellipsis" title={phase === 'all' ? '全流程' : stagesOf(w)[phase]}>
           {phase === 'all' ? '全流程' : stagesOf(w)[phase]}
         </strong>
-        <small>{w.steps.filter(n => phase === 'all' || n.phase === phase).length} 个节点</small>
+        <small>
+          {w.tickets.length && phase === taskPhaseOf(w)
+            ? taskGraph(w).tasks.length + ' 项任务'
+            : visibleSteps(w).filter(n => phase === 'all' || n.phase === phase).length + ' 个节点'}
+        </small>
       </div>
       <div className="grow" />
       {showTarget && (
@@ -370,7 +375,7 @@ export function Toolbar() {
           <span className="ellipsis">
             {next.status === 'running' ? '正在执行' : next.status === 'error' ? '运行失败' : '下一步'} ·{' '}
             {next.ticket ? next.ticket + ' ' : ''}
-            {next.title}
+            {workTitle(w, next)}
           </span>
           <ChevronRight size={13} />
         </button>
@@ -434,7 +439,13 @@ function Board() {
   const [round, layout] = useState(0)
   const [fail, failed] = useState(false)
   const { setCenter } = useReactFlow()
-  const filtered = w.steps.filter(s => phase === 'all' || s.phase === phase)
+  const aggregate = phase === 'all' && !!w.tickets.length
+  const projection = aggregate ? projectGraph(w) : []
+  const currentById = new globalThis.Map(projection.map(r => [r.id, r.current]))
+  const displayed = (id: string) => currentById.get(id) ?? node(w, id)
+  const filtered = aggregate
+    ? projection.map(r => ({ ...r.current, id: r.id, deps: r.deps }))
+    : w.steps.filter(s => phase === 'all' || s.phase === phase)
   const compact = phase === tasks && filtered.some(s => s.ticket)
   const overview = phase === 'all'
   const wrapped = !compact && !overview ? fanLayout(filtered) : undefined
@@ -455,15 +466,23 @@ function Board() {
     width,
     height,
     position: { x: 0, y: 0 },
-    data: { step: s, compact, overview, small: !!fan, active: panel && s.id === selected.id },
-    ariaLabel: s.title,
+    data: {
+      step: displayed(s.id),
+      compact,
+      overview,
+      small: !!fan,
+      active:
+        panel &&
+        (displayed(s.id).id === selected.id || !!(aggregate && s.ticket && selected.ticket === s.ticket)),
+    },
+    ariaLabel: workTitle(w, s),
     draggable: true,
   }))
   const edges: Edge[] = []
   const addEdge = (source: string, target: string, portal = false) => {
-    const prev = node(w, source)
+    const prev = displayed(source)
     const ok = prev.status === 'done'
-    const next = !portal && node(w, target)
+    const next = !portal && displayed(target)
     const pending = next && next.status === 'running'
     const route =
       next && (next.inputs?.[prev.id] ?? (['ask', 'challenge'].includes(prev.kind) ? 'history' : 'result'))
@@ -617,7 +636,11 @@ function Board() {
     toast('已添加前置依赖')
   }
   function locate() {
-    const pos = nodes.find(n => n.id === selected.id)?.position
+    const pos = nodes.find(
+      n =>
+        n.data.step?.id === selected.id ||
+        (aggregate && selected.ticket && n.data.step?.ticket === selected.ticket),
+    )?.position
     if (pos) void setCenter(pos.x + width / 2, pos.y + height / 2, { zoom: 1, duration: 280 })
   }
   if (!filtered.length) {
@@ -665,14 +688,26 @@ function Board() {
         edgesFocusable={false}
         deleteKeyCode={null}
         connectionLineType={ConnectionLineType.SmoothStep}
-        onNodeClick={(_, n) => n.data.step && select(n.id)}
+        onNodeClick={(_, n) =>
+          n.data.step &&
+          select(
+            n.data.step.id,
+            n.data.step.merge ? 'output' : n.data.step.ticket && !aggregate ? 'chat' : undefined,
+          )
+        }
         onNodeDrag={onDrag}
         onNodeDragStop={onEnd}
-        onConnect={onConnect}
+        nodesConnectable={!aggregate}
+        onConnect={aggregate ? undefined : onConnect}
         onNodeDoubleClick={(_, n) =>
-          n.data.step && (n.data.step.merge ? select(n.id, 'output') : open({ name: 'edit', id: n.id }))
+          n.data.step &&
+          (n.data.step.merge ? select(n.data.step.id, 'output') : open({ name: 'edit', id: n.data.step.id }))
         }
         onEdgeClick={(_, e) => {
+          if (aggregate) {
+            select(displayed(e.target).id)
+            return
+          }
           if (e.target.startsWith('phase-portal:')) return
           if (e.target === 'future') {
             if (planner) select(planner.id)
@@ -774,28 +809,39 @@ function Dock({
   )
 }
 export function Canvas() {
-  const { flow, phase, focus, surface } = useStudio()
-  const [chosen, show] = useState(flow.demoScenario === 'parallel')
-  const taskView = !!flow.tickets.length && chosen && (phase === 'all' || phase === taskPhaseOf(flow))
+  const { flow, phase, surface } = useStudio()
+  // Remember the user's explicit mode for this plan across list/board switches.
+  // A newly approved plan starts with its delivery map.
+  const planKey = 'task-map/' + flow.id
+  const generation = flow.steps.find(s => s.ticket)?.instanceId ?? 'legacy'
+  const [mode, setMode] = useState<{ key: string; expanded: boolean }>()
+  let chosen = true
+  try {
+    chosen = localStorage.getItem(planKey) !== generation
+  } catch {
+    /* private storage */
+  }
+  if (mode?.key === planKey + generation) chosen = !mode.expanded
+  function toggle(map: boolean) {
+    setMode({ key: planKey + generation, expanded: !map })
+    try {
+      if (map) localStorage.removeItem(planKey)
+      else localStorage.setItem(planKey, generation)
+    } catch {
+      /* use the current tab only */
+    }
+  }
+  const taskView = !!flow.tickets.length && chosen && phase === taskPhaseOf(flow) && surface !== 'designer'
   return (
     <>
       {surface !== 'designer' && (
         <>
           <Toolbar />
-          <TaskStrip map={taskView} toggle={show} />
+          <TaskStrip map={taskView} toggle={toggle} />
         </>
       )}
       <ReactFlowProvider key={JSON.stringify([flow.id, phase, taskView])}>
-        {taskView ? (
-          <TaskMap
-            relay={id => {
-              show(false)
-              focus(id)
-            }}
-          />
-        ) : (
-          <Board />
-        )}
+        {taskView ? <TaskMap /> : <Board />}
       </ReactFlowProvider>
     </>
   )

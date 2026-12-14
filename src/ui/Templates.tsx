@@ -281,7 +281,7 @@ export function Templates({ initial }: { initial?: string }) {
                   {!graph.steps.some(s => s.phase === i) && (
                     <p className="hint">
                       {graph.taskPhase === i && graph.steps.some(s => s.kind === 'plan')
-                        ? '按任务自动展开测试、实现与审查'
+                        ? '按交付项展开，默认每项一次实施与自测'
                         : '空阶段'}
                     </p>
                   )}

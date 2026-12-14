@@ -341,7 +341,17 @@ test('沙箱快照在节点、模板、动态分工与对话中保留。失去�
     w,
     {
       type: 'plan',
-      tickets: [{ id: 'P', title: '处理', brief: '退款', after: [], covers: [1], criteria: ['ok'] }],
+      tickets: [
+        {
+          id: 'P',
+          strategy: 'reviewed',
+          title: '处理',
+          brief: '退款',
+          after: [],
+          covers: [1],
+          criteria: ['ok'],
+        },
+      ],
       roles: { review: { bot, agent: 'codex' } },
     },
     settings,

@@ -23,6 +23,9 @@ const decode = <T>(s: unknown): T => JSON.parse(String(s))
 export class Store {
   private db: DatabaseSync
   private meters = new Map<string, ReturnType<typeof usageForRun>>()
+  // Old summaries counted individual execution steps. Recompute them from the
+  // workflows already loaded at startup, leaving persisted user data untouched.
+  private readonly loadedPlans = new Map<string, Summary>()
   private readonly fixtures: boolean
   constructor(path: string, options: { fixtures?: boolean } = {}) {
     this.fixtures = !!options.fixtures
@@ -77,6 +80,7 @@ export class Store {
       // Archived work has no running jobs or active permissions to reset at startup.
       if (info.archivedAt) continue
       const w = this.get(info.id)
+      if (w.tickets.length) this.loadedPlans.set(w.id, summary(w))
       if (!w.writeAllowed && !w.auto && !info.running) continue
       w.writeAllowed = false
       w.auto = false
@@ -204,6 +208,7 @@ export class Store {
       .all()
       .map(r => decode<Summary>(r.summary))
       .filter(item => this.fixtures || !item.demo)
+      .map(item => this.loadedPlans.get(item.id) ?? item)
   }
   get(id: string): Workflow {
     const raw = this.db.prepare('SELECT data FROM flows WHERE id=?').get(id)
@@ -222,10 +227,12 @@ export class Store {
         'INSERT INTO flows (id,updated,summary,data) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET updated=excluded.updated, summary=excluded.summary, data=excluded.data',
       )
       .run(w.id, w.updated, JSON.stringify(summary(w)), JSON.stringify(w))
+    this.loadedPlans.delete(w.id)
   }
   delete(id: string) {
     if (summary(this.active(id)).running) throw Error('请先停止这个流程的运行任务')
     this.db.prepare('DELETE FROM flows WHERE id=?').run(id)
+    this.loadedPlans.delete(id)
     this.meters.clear()
   }
   transfer(source: Workflow, destination: Workflow) {

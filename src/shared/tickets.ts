@@ -54,6 +54,41 @@ export function parsePlan(source: string): Ticket[] {
   }
   return validatePlan(Array.isArray(obj) ? obj : obj?.tickets)
 }
+// Normalize a fresh model proposal only. Never rewrite a previously approved plan
+// or promote a read-only investigation to an authorized write.
+export function proposal(raw: string): Ticket[] {
+  return parsePlan(raw).map(t => ({
+    ...t,
+    strategy: development(t) ? 'delivery' : t.strategy,
+    agent: undefined,
+    model: undefined,
+    sandbox: undefined,
+    bot: undefined,
+  }))
+}
+export function taskIssue(list: Ticket[]) {
+  const support = list.filter(t => !development(t))
+  if (support.length)
+    return (
+      support.map(t => t.id).join('、') +
+      ' 仍是独立调研或验证。请把结论、检查点并入对应交付项，或让规划 Bot 重新拆分。'
+    )
+  const vague = list.find(t => {
+    const title = t.title.trim().replace(/\s+/g, '')
+    // Reject common process labels, but allow product features such as
+    // “测试报告导出接口” and “创建调研问卷”.
+    return (
+      /^(?:(?:需求|技术|代码|方案|前期)?调研(?:与|和|及)?(?:分析)?|需求分析|复核调研结论|(?:编写|补充|新增|生成|设计|执行)?(?:失败|单元|回归|集成|接口|自动化)?测试(?:用例|脚本)?|实现与自测|开发实现|独立(?:审查|验证)|代码(?:审查|评审)|联调(?:验证|测试)?|CR)(?:$|[·:：—-])/i.test(
+        title,
+      ) ||
+      /^(?:编写|补充|新增|生成|设计|执行|为).*(?:单元测试|回归测试|测试用例|测试脚本|集成测试)$/.test(
+        title,
+      ) ||
+      /(?:代码审查|代码评审|调研与分析|复核调研结论)$/.test(title)
+    )
+  })
+  return vague ? vague.id + ' 请写清具体交付结果，将调研、测试和自测写入任务要求。' : ''
+}
 export function formatPlan(tickets: Ticket[]) {
   return tickets
     .map(t =>
@@ -71,14 +106,23 @@ export function formatPlan(tickets: Ticket[]) {
 }
 
 export const strategyName = (t: Ticket) =>
-  t.strategy === 'research' ? '调研与复核' : t.strategy === 'validation' ? '独立验证' : '测试驱动实施'
-export const development = (t: Ticket) => !t.strategy || t.strategy === 'implementation'
-export const pipeline = (t: Ticket, isolated = false): (Role | 'merge')[] =>
-  t.strategy === 'research'
-    ? ['research', 'review']
-    : t.strategy === 'validation'
-      ? ['verify']
-      : ['test', 'build', 'review', ...(isolated ? ['merge' as const] : [])]
+  ({
+    delivery: '实施与自测',
+    reviewed: '实施与独立审查',
+    implementation: '分步测试、实施与审查',
+    research: '调研与复核',
+    validation: '独立验证',
+  })[t.strategy ?? 'delivery']
+export const development = (t: Ticket) => t.strategy !== 'research' && t.strategy !== 'validation'
+export function pipeline(t: Ticket, isolated = false): (Role | 'merge')[] {
+  if (t.strategy === 'research') return ['research', 'review']
+  if (t.strategy === 'validation') return ['verify']
+  const steps: (Role | 'merge')[] = t.strategy === 'implementation' ? ['test', 'build'] : ['build']
+  // Isolated changes must always pass digest-bound independent review and manual merge.
+  if (isolated || t.strategy === 'reviewed' || t.strategy === 'implementation') steps.push('review')
+  if (isolated) steps.push('merge')
+  return steps
+}
 export const stepCount = (list: Ticket[], isolated = false) =>
   list.reduce((a, t) => a + pipeline(t, isolated).length, 0)
 export function waves(tickets: Ticket[]) {

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ChevronRight, Cpu, Plus, Trash2, Link2, Settings2, Undo2 } from 'lucide-react'
-import type { Step, Skill, Phase, Workflow, Kind, Mode, Pass } from '../shared/types'
+import type { Step, Skill, Phase, Kind, Mode, Pass } from '../shared/types'
 import { names, skills, kinds } from '../shared/types'
 import { uniqueKinds } from '../shared/templates'
 import { directions, matt } from '../shared/prompts'
@@ -11,10 +11,7 @@ import { BindingFields } from './Agents'
 import type { Binding } from './Agents'
 import { standardBot, botOf } from '../shared/bots'
 
-function title(w: Workflow, n: Step) {
-  const t = w.tickets.find(t => t.id === n.ticket)
-  return (t ? t.id + ' · ' + t.title + ' / ' : '') + n.title
-}
+import { workLabel as title, partTitle } from '../shared/task-graph'
 export function Assign({ s }: { s: Step }) {
   const { flow: w, open, act, toast, settings } = useStudio()
   const [choice, setChoice] = useState<Binding>({
@@ -84,7 +81,7 @@ export function Assign({ s }: { s: Step }) {
         {!w.demo && peers > 0 && (
           <label className="check-item">
             <input type="checkbox" checked={batch} onChange={e => all(e.target.checked)} />
-            同时应用到另外 {peers} 个尚未完成且未运行中的「{s.title}」节点
+            同时应用到另外 {peers} 个尚未完成且未运行中的「{partTitle(s)}」节点
           </label>
         )}
         {active === 'dsh' && (

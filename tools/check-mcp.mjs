@@ -86,7 +86,7 @@ createInterface({ input: pro.stdout }).on('line', l => {
 })
 try {
   const hello = await rpc('initialize', {
-    clientInfo: { name: 'tandem_validation', title: 'Tandem check', version: '1.5.0' },
+    clientInfo: { name: 'tandem_validation', title: 'Tandem check', version: '1.6.0' },
     capabilities: { experimentalApi: true },
   })
   send({ method: 'initialized' })

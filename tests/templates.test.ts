@@ -129,7 +129,9 @@ test('四步法的所有原始节点和连线都可改动，签署、拆分和�
   change(w, { type: 'connect', from: 'plan', to: 'accept' })
   change(w, {
     type: 'plan',
-    tickets: [{ id: 'X', title: '开发', brief: '说明', criteria: ['通过'], after: [] }],
+    tickets: [
+      { id: 'X', strategy: 'implementation', title: '开发', brief: '说明', criteria: ['通过'], after: [] },
+    ],
   })
   assert.deepEqual(node(w, 'accept').deps, ['X-review'])
   const t = capture(w, '精简版', '')

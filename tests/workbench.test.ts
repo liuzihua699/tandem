@@ -112,7 +112,15 @@ test('任务分工优先于单项 Bot。复核与验收只获得任务字段，�
   }
   const testBot = { ...builtins.test, agent: 'codex' as const }
   const tickets = [
-    { id: 'A', title: 'A 接口', brief: '表单校验', criteria: ['不能为空'], after: [], bot: build },
+    {
+      id: 'A',
+      strategy: 'implementation' as const,
+      title: 'A 接口',
+      brief: '表单校验',
+      criteria: ['不能为空'],
+      after: [],
+      bot: build,
+    },
   ]
   change(w, {
     type: 'plan',

@@ -20,6 +20,7 @@ import { phases, defaults } from './types.ts'
 import { botOf, assignment, bindNode } from './bots.ts'
 import { fourSteps, parseTemplate, collapseTasks, uniqueKinds } from './templates.ts'
 import { validatePlan, formatPlan, pipeline, development, validateCoverage } from './tickets.ts'
+import { bundleCandidates, visibleSteps, workTitle } from './task-graph.ts'
 
 const uid = () => crypto.randomUUID()
 const now = () => Date.now()
@@ -138,12 +139,13 @@ export function workState(w: Workflow) {
 }
 export const summary = (w: Workflow): Summary => {
   const { state, current } = workState(w)
+  const rows = visibleSteps(w)
   return {
     state,
     archivedAt: w.archivedAt,
     chat: !!w.chat,
     stage: current ? stagesOf(w)[current.phase] : undefined,
-    current: current?.title,
+    current: current && workTitle(w, current),
     currentId: current?.id,
     owner: current ? (isManual(current) ? '我' : botOf(current).name) : undefined,
     id: w.id,
@@ -152,8 +154,8 @@ export const summary = (w: Workflow): Summary => {
     updated: w.updated,
     demo: w.demo,
     auto: w.auto,
-    total: w.steps.length,
-    done: w.steps.filter(n => n.status === 'done').length,
+    total: rows.length,
+    done: rows.filter(n => n.status === 'done').length,
     running:
       w.steps.filter(n => n.status === 'running').length +
       (w.exchanges?.filter(q => q.status === 'running').length ?? 0),
@@ -187,8 +189,8 @@ function resetSteps(w: Workflow, impacted: Step[], reason: string, keepId?: stri
   w.auto = false
   // Preserve the reviewed working copy for rework. A new upstream baseline needs a fresh checkout.
   for (const m of impacted.filter(n => n.merge && n.space)) {
-    const entry = impacted.find(n => n.ticket === m.ticket && n.kind === 'test')
-    if (m.status !== 'done' && (!entry || entry.id === keepId)) continue
+    const entry = w.steps.find(n => n.ticket === m.ticket && isWrite(n))
+    if (m.status !== 'done' && (!entry || !impacted.includes(entry) || entry.id === keepId)) continue
     const space = uid()
     for (const step of w.steps)
       if (step.ticket === m.ticket) {
@@ -407,7 +409,7 @@ function installPlan(
   checkSignature(w, anchor)
   const assignments = roles ?? anchor.roles
   const taskPhase = taskPhaseOf(w) ?? anchor.phase
-  const tickets = validatePlan(list)
+  const tickets = validatePlan(list).map(t => ({ ...t, strategy: t.strategy ?? ('delivery' as const) }))
   validateCoverage(tickets, specItems(linkedSpec(w, anchor)).length)
   const prev = w.steps.filter(s => s.ticket)
   if (prev.some(s => s.status === 'running')) throw Error('任务仍在执行')
@@ -429,7 +431,14 @@ function installPlan(
           n = step(id, '编写失败测试', 'test', taskPhase, deps, 'tdd')
           break
         case 'build':
-          n = step(id, '实现与自测', 'build', taskPhase, deps, 'implement')
+          n = step(
+            id,
+            t.strategy === 'implementation' ? '实现与自测' : t.title,
+            'build',
+            taskPhase,
+            deps,
+            'implement',
+          )
           break
         case 'review':
           n =
@@ -499,7 +508,13 @@ function installPlan(
   w.writeAllowed = false
   record(anchor, formatPlan(tickets), 'human')
   anchor.status = 'done'
-  notice(anchor, '已确认 ' + tickets.length + ' 项任务，生成 ' + group.length + ' 个执行节点')
+  notice(
+    anchor,
+    '已确认 ' +
+      tickets.length +
+      ' 项任务' +
+      (group.length > tickets.length ? '，含 ' + group.length + ' 个内部步骤' : ''),
+  )
   w.checks = []
 }
 export const documentNodes = (w: Workflow) => w.steps.filter(s => !!s.document)
@@ -625,9 +640,18 @@ function syncRepositories(w: Workflow, roots: string[], settings: Settings) {
 }
 export function change(w: Workflow, op: Action, settings: Settings = defaults) {
   if (
-    ['stages', 'add', 'remove', 'configure', 'connect', 'route', 'plan', 'documents', 'project'].includes(
-      op.type,
-    ) &&
+    [
+      'stages',
+      'add',
+      'remove',
+      'configure',
+      'connect',
+      'route',
+      'plan',
+      'bundleTests',
+      'documents',
+      'project',
+    ].includes(op.type) &&
     (w.steps.some(n => n.status === 'running') || w.exchanges?.some(n => n.status === 'running'))
   )
     throw Error('有节点正在运行，请先暂停并等待运行结束再修改编排')
@@ -881,6 +905,45 @@ export function change(w: Workflow, op: Action, settings: Settings = defaults) {
       to.links = undefined
       break
     }
+    case 'bundleTests': {
+      const plan = node(w, 'plan')
+      const candidates = bundleCandidates(w)
+      if (
+        !candidates.length ||
+        latest(plan)?.id !== op.plan ||
+        candidates.length !== op.ids.length ||
+        candidates.some((item, i) => item.ticket.id !== op.ids[i])
+      )
+        throw Error('计划或执行状态已有变化，请重新查看可合并的任务')
+      checkSignature(w, plan)
+      const removed = new Set<Step>()
+      for (const {
+        ticket,
+        members: [test, build],
+      } of candidates) {
+        build.deps = [...test.deps]
+        build.required = [...test.deps]
+        build.links = undefined
+        build.title = ticket.title
+        ticket.strategy = 'reviewed'
+        removed.add(test)
+      }
+      w.steps = w.steps.filter(s => !removed.has(s))
+      w.writeAllowed = false
+      record(
+        plan,
+        formatPlan(
+          w.tickets.map(t =>
+            !t.strategy && w.steps.some(n => n.ticket === t.id && n.kind === 'test')
+              ? { ...t, strategy: 'implementation' }
+              : t,
+          ),
+        ),
+        'human',
+      )
+      notice(plan, '已将 ' + op.ids.join('、') + ' 的测试并入实施。保留独立审查和原有合入要求。')
+      break
+    }
     case 'plan':
       return installPlan(w, settings, op.tickets, op.isolated, op.reworkLimit, op.requireToolTrace, op.roles)
     case 'write':
@@ -902,7 +965,7 @@ export function change(w: Workflow, op: Action, settings: Settings = defaults) {
     }
     case 'refreshSpace': {
       const s = node(w, op.id)
-      const start = w.steps.find(n => n.space === s.space && n.kind === 'test')
+      const start = w.steps.find(n => n.space === s.space && isWrite(n))
       if (!s.merge || !s.space || !start || s.status === 'done' || blockers(w, s).length)
         throw Error('只有待合入的任务可以重建副本')
       reset(w, start.id, '以当前主工程重新准备隔离副本')

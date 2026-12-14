@@ -11,37 +11,55 @@ import {
   validateCoverage,
   collisions,
   development,
+  proposal,
+  taskIssue,
+  pipeline,
 } from '../shared/tickets'
 import { RolePicker } from './RolePicker'
 import { useStudio, Modal, Button, Select, IconButton, cn } from './ui'
 
-const blank = (id: string): Ticket => ({ id, title: '', brief: '', criteria: [], after: [] })
-function initial(raw: string, fallback: Ticket[]) {
+const blank = (id: string): Ticket => ({
+  id,
+  title: '',
+  brief: '',
+  criteria: [],
+  after: [],
+  strategy: 'delivery',
+})
+function initial(raw: string, fallback: Ticket[], legacy: boolean) {
   if (raw) {
     try {
       // Only the operator selects which provider receives project context.
       return {
-        list: parsePlan(raw).map((t): Ticket => ({
-          ...t,
-          bot: undefined,
-          sandbox: undefined,
-          agent: undefined,
-          model: undefined,
-        })),
+        list: legacy
+          ? parsePlan(raw).map((t): Ticket => ({
+              ...t,
+              bot: undefined,
+              sandbox: undefined,
+              agent: undefined,
+              model: undefined,
+            }))
+          : proposal(raw),
         note: '',
       }
     } catch (e) {
       return { list: [blank('T1')], note: (e as Error).message }
     }
   }
-  return { list: fallback.length ? fallback : [blank('T1')], note: '' }
+  return {
+    list: fallback.length
+      ? fallback.map((t): Ticket => ({ ...t, strategy: t.strategy ?? 'implementation' }))
+      : [blank('T1')],
+    note: '',
+  }
 }
 export function Plan() {
-  const { flow: w, act, confirm, open, advance, toast } = useStudio()
+  const { flow: w, act, confirm, open, advance, toast, exec } = useStudio()
+  const existing =
+    !!w.tickets.length && node(w, 'plan').revisions.at(-1)?.by === 'human' && !node(w, 'plan').stale
   const [source] = useState(() => {
     const anchor = node(w, 'plan')
-    const edited = anchor.revisions.at(-1)?.by === 'human' && w.tickets.length && !anchor.stale
-    return initial(edited ? '' : output(anchor), anchor.stale ? [] : w.tickets)
+    return initial(existing ? '' : output(anchor), anchor.stale ? [] : w.tickets, w.demo)
   })
   const [list, set] = useState(source.list)
   const [roles, setRoles] = useState(node(w, 'plan').roles ?? {})
@@ -80,10 +98,12 @@ export function Plan() {
   let layers: Ticket[][] = []
   const overlaps = collisions(list)
   const count = stepCount(list, isolated)
+  const scopeIssue = w.demo || existing ? '' : taskIssue(normalized)
   try {
     validatePlan(normalized)
     layers = waves(normalized)
     validateCoverage(normalized, required.length)
+    issue = scopeIssue
   } catch (e) {
     issue = (e as Error).message
   }
@@ -110,14 +130,7 @@ export function Plan() {
       })
       close()
       advance(next, 'plan')
-      toast(
-        '已展开 ' +
-          list.length +
-          ' 项任务，共 ' +
-          count +
-          ' 个节点。' +
-          (isolated ? '各实施任务将使用独立副本。' : ''),
-      )
+      toast('已生成 ' + list.length + ' 项任务。' + (isolated ? '各实施任务将使用独立副本。' : ''))
     } finally {
       setBusy(false)
     }
@@ -129,7 +142,7 @@ export function Plan() {
       size="large plan-editor"
       sub={
         (spec ? '依据 Spec v' + spec.revisions.length + ' · ' : '') +
-        '核对交付范围、验收条款和依赖。确认后才会生成执行节点。'
+        '按可交付的功能横向拆分，每张卡负责一项结果。在同一次执行中完成实现与测试。'
       }
       onClose={close}
       footer={
@@ -141,7 +154,7 @@ export function Plan() {
             </span>
           ) : (
             <span className="grow hint">
-              {list.length} 个任务 · {count} 个执行节点 ·{' '}
+              {list.length} 项任务 · {count > list.length && count + ' 个内部步骤 · '}{' '}
               {normalized.reduce((sum, t) => sum + t.criteria.length, 0)} 项验收条件
             </span>
           )}
@@ -156,7 +169,7 @@ export function Plan() {
       <div className="split">
         <aside className="choice-list">
           <h4>
-            依赖预览<small>同层可并行</small>
+            依赖预览<small>同层无先后</small>
           </h4>
           {layers.length ? (
             <div className="task-layers">
@@ -181,7 +194,7 @@ export function Plan() {
           ) : (
             <p className="hint">补全任务后显示依赖。</p>
           )}
-          <p className="hint layer-note">前置项完成即可启动，不必等待整层。</p>
+          <p className="hint layer-note">只连真实依赖。写入同一工程时仍会排队。</p>
           <h4>
             任务清单 <small>{list.length} / 32</small>
           </h4>
@@ -208,7 +221,7 @@ export function Plan() {
               </label>
               <p className="hint">
                 {isolated
-                  ? '每项实施使用独立 Git 副本，审查后须逐项核对合入。'
+                  ? '每项使用独立 Git 副本，自动加上独立审查和人工合入，均在任务内处理。'
                   : '同一目录的写入串行，独立只读任务可并行。'}
               </p>
               {isolated && (
@@ -261,6 +274,39 @@ export function Plan() {
         </aside>
         <div className="choice-detail form" key={current.id}>
           {source.note && <div className="warning-block">{source.note}</div>}
+          {(!!scopeIssue || !!source.note) && !existing && !w.demo && (
+            <div className="warning-block">
+              {scopeIssue}
+              <Button
+                className="small soft"
+                disabled={busy}
+                onClick={async () => {
+                  if (
+                    !(await confirm({
+                      title: '让规划 Bot 重新拆分？',
+                      body: '会发起新的规划请求。当前编辑内容不会保存，已有产出会保留。',
+                      ok: '重新拆分',
+                    }))
+                  )
+                    return
+                  setBusy(true)
+                  try {
+                    if (
+                      await exec(
+                        'plan',
+                        '请把调研、测试和复核放回对应功能的实施要求，按实际可交付的功能重新横向拆分。只返回 strategy 为 delivery 的完整计划。',
+                      )
+                    )
+                      close()
+                  } finally {
+                    setBusy(false)
+                  }
+                }}
+              >
+                按交付结果重新拆分
+              </Button>
+            </div>
+          )}
           <div className="row">
             <b className="grow">{current.id} · 任务详情</b>
             <IconButton title="移除任务" disabled={list.length === 1} onClick={remove}>
@@ -290,15 +336,19 @@ export function Plan() {
           </label>
           <div className="field-grid">
             <label>
-              任务类型
+              执行方式
               <Select
                 aria-label="任务类型"
-                value={current.strategy || 'implementation'}
+                value={current.strategy || 'delivery'}
                 onChange={e => update({ strategy: e.target.value as Ticket['strategy'] })}
               >
-                <option value="implementation">实施 · 测试 → 实现 → 审查</option>
-                <option value="research">调研 · 分析 → 复核</option>
-                <option value="validation">验证 · 独立验证</option>
+                <option value="delivery">
+                  {isolated ? '实施与自测 · 隔离审查后合入' : '实施与自测 · 一次执行'}
+                </option>
+                <option value="reviewed">实施与自测 + 独立 CR</option>
+                <option value="implementation">分步执行 · 测试、实施、审查</option>
+                {current.strategy === 'research' && <option value="research">已有调研 · 只读</option>}
+                {current.strategy === 'validation' && <option value="validation">已有验证 · 只读</option>}
               </Select>
             </label>
             <label>
@@ -390,10 +440,12 @@ export function Plan() {
             emptyBot="按节点职责自动分配"
             modelLabel="任务模型 ID"
           />
-          <p className="hint">
-            默认按每个节点的职责选 Bot。指定任务 Bot 后，未单独分工的执行节点会使用同一角色。
-          </p>
-          <RolePicker value={roles} update={setRoles} />
+          <p className="hint">这里指定当前任务的 Bot。下面的批量分工对所有任务生效，并优先于单项设置。</p>
+          <RolePicker
+            value={roles}
+            update={setRoles}
+            allowed={new Set(list.flatMap(t => pipeline(t, isolated)))}
+          />
           <p className="hint">
             {w.demo
               ? '本地演练会使用固定结果，不会写入项目。'

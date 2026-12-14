@@ -1,0 +1,421 @@
+/* Delivery cards share the stage canvas palette and the system text scale. */
+.task-view .task-node {
+  padding: 0;
+  gap: 0;
+  transition:
+    border-color 0.12s,
+    box-shadow 0.12s;
+}
+.task-view .task-node:hover,
+.task-view .task-node.selected {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 3px var(--accent-bg),
+    var(--shadow);
+}
+.task-node.selected .react-flow__handle,
+.task-node.passed .react-flow__handle {
+  border-color: var(--mint);
+}
+.delivery-open {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 7px;
+  padding: 14px 16px 12px;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  color: var(--ink);
+  white-space: normal;
+}
+.delivery-body {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 7px;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+}
+.delivery-body:hover {
+  background: transparent;
+}
+.delivery-body:hover strong,
+.task-go:hover,
+.task-owner:hover .owner {
+  color: var(--accent-dark);
+}
+.delivery-foot .task-owner {
+  max-width: 48%;
+  overflow: hidden;
+}
+.delivery-foot .task-go {
+  justify-content: flex-end;
+  gap: 5px;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.task-go:hover {
+  color: var(--accent-dark);
+}
+.delivery-open strong,
+.delivery-desc,
+.task-result > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: 2;
+}
+.delivery-open strong {
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 660;
+  flex: none;
+}
+.delivery-desc {
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 18px;
+  min-height: 18px;
+}
+.delivery-line,
+.delivery-criteria,
+.task-config,
+.task-last,
+.task-result,
+.task-member {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.delivery-line {
+  flex: none;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.delivery-criteria {
+  gap: 4px;
+  font-size: 11.5px;
+}
+.delivery-foot {
+  margin-top: auto;
+  border-top: 1px solid var(--divider);
+  padding-top: 9px;
+  color: var(--secondary);
+}
+.delivery-foot .owner {
+  overflow: hidden;
+}
+.delivery-foot .grow {
+  text-align: right;
+}
+.delivery-foot > svg {
+  color: var(--muted);
+}
+.task-view .dock > span {
+  width: 43px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+}
+.task-support,
+.task-jump {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.task-support .select select,
+.task-jump .select select {
+  height: 29px;
+  padding-block: 0;
+  font-size: 12px;
+  border-radius: 7px;
+  color: var(--secondary);
+}
+.task-support .select select {
+  width: 139px;
+}
+.task-jump .select select {
+  width: 100px;
+  border-color: transparent;
+  background: var(--subtle);
+}
+.task-support .select select::picker(select),
+.task-jump .select select::picker(select) {
+  min-width: min(340px, 85vw);
+  max-width: min(455px, 92vw);
+}
+.task-strip:has(.task-support) {
+  gap: 11px;
+}
+.task-strip .bundle-tests {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.task-strip .flag-task,
+.task-strip .batch-views {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+@container (max-width:850px) {
+  .task-strip:has(.task-support) .spec-figure,
+  .task-strip:has(.task-support) .task-policy {
+    display: none;
+  }
+}
+@container (max-width:705px) {
+  .task-strip:has(.task-support) .task-figures span,
+  .task-strip:has(.task-support) > .btn {
+    display: none;
+  }
+}
+@container (max-width:570px) {
+  .task-strip:has(.bundle-tests) {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .task-strip > .bundle-tests.btn {
+    display: inline-flex;
+  }
+  .task-strip:has(.bundle-tests) .task-figures {
+    display: none;
+  }
+  .task-strip:has(.task-support) .task-figures {
+    display: none;
+  }
+  .task-strip:has(.task-support) {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .task-view .react-flow__minimap {
+    display: none;
+  }
+}
+.inspector.has-work .tabbar {
+  gap: 12px;
+  justify-content: space-between;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.inspector.has-work .tab.active:after {
+  bottom: 0;
+}
+.inspector.has-work .tab {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.inspector.has-work .node-caption .ellipsis {
+  min-width: 0;
+}
+.task-detail {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px var(--gutter) 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 21px;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.task-detail > * {
+  flex: none;
+  min-width: 0;
+}
+.task-detail h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 640;
+  margin: 0 0 9px;
+  color: var(--ink);
+}
+.task-detail h3 svg {
+  color: var(--accent);
+}
+.task-detail h3 span {
+  font-size: 11.5px;
+  font-weight: 530;
+  color: var(--muted);
+  background: var(--subtle);
+  border-radius: 5px;
+  padding: 0 6px;
+}
+.task-detail p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.task-scope p,
+.task-checks {
+  font-size: 13.5px;
+  color: var(--secondary);
+}
+.task-now {
+  padding: 14px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--side);
+}
+.task-now b {
+  font-weight: 620;
+  color: var(--ink);
+  font-size: 13px;
+}
+.task-now p {
+  margin-top: 6px;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.task-config,
+.task-last,
+.task-result,
+.task-member {
+  white-space: normal;
+  text-align: left;
+  font-size: 12px;
+}
+.task-config {
+  gap: 5px;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.task-last,
+.task-result,
+.task-member {
+  border-top: 1px solid var(--divider);
+  justify-content: space-between;
+  width: 100%;
+  color: var(--secondary);
+  margin-top: 10px;
+  padding-block: 10px 0;
+  border-radius: 0;
+}
+.task-last svg,
+.task-result svg,
+.task-member > svg {
+  color: var(--muted);
+  flex: none;
+}
+.task-result > span {
+  -webkit-line-clamp: 3;
+  line-height: 1.65;
+}
+.task-last:hover,
+.task-result:hover,
+.task-member:hover,
+.task-clauses summary:hover {
+  color: var(--accent);
+}
+.task-now .task-warning {
+  color: var(--red);
+  max-height: 115px;
+  overflow: auto;
+}
+.task-blockers {
+  margin: 10px -5px 0;
+}
+.task-blockers .ref-row {
+  padding: 8px 5px;
+}
+.task-checks {
+  list-style: none;
+  counter-reset: requirement;
+  padding: 0;
+  margin: 0;
+}
+.task-checks li {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+  counter-increment: requirement;
+}
+.task-checks li:before {
+  content: counter(requirement);
+  background: var(--accent-bg);
+  color: var(--accent-dark);
+  font-weight: 600;
+  font-size: 11px;
+  flex: none;
+  width: 19px;
+  height: 19px;
+  text-align: center;
+  line-height: 19px;
+  border-radius: 6px;
+  margin-top: 2px;
+}
+.task-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.task-files code {
+  white-space: normal;
+  word-break: break-all;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: var(--subtle);
+  color: var(--secondary);
+  font-size: 12px;
+}
+.task-clauses {
+  border-top: 1px solid var(--divider);
+  padding-top: 14px;
+}
+.task-clauses summary {
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 580;
+  cursor: pointer;
+}
+.task-clauses p {
+  color: var(--secondary);
+  font-size: 13px;
+  margin-top: 8px;
+}
+.task-member {
+  margin-top: 4px;
+  padding: 9px;
+  border-radius: 7px;
+  border: 0;
+}
+.task-member:hover {
+  background: var(--subtle);
+}
+.task-member.active {
+  background: var(--accent-bg);
+}
+.task-member .grow {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.task-member b {
+  font-weight: 570;
+  color: var(--ink);
+}
+.task-member .owner {
+  white-space: normal;
+  font-size: 11px;
+}
+.task-actions {
+  align-items: center;
+}
+@container (max-width:345px) {
+  .inspector.has-work .tabbar {
+    gap: 7px;
+  }
+  .task-actions .btn {
+    font-size: 12px;
+    padding-inline: 8px;
+  }
+}

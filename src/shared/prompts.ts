@@ -23,7 +23,7 @@ export const matt: Record<Skill, string> = {
   'grill-me': '列出方案依赖；先解决决定后续走向的问题，每次问一个，等待反馈。',
   'domain-modeling': '梳理领域术语、角色、规则和状态。给出文档依据与歧义，标注难以逆转的决策。',
   'to-spec': '综合已确认的对话、代码与材料，用可验证的行为描述需求。不要继续访谈或替人拍板。',
-  'to-tickets': '按可独立验证的用户行为做纵向拆分，标明依赖关系、验收条件和范围，先由人确认。',
+  'to-tickets': '横向列出可独立交付的功能或组件，标明真实依赖、验收条件和改动范围，先由人确认。',
   tdd: '每次只处理一项外部行为，先运行会失败的测试，最小实现通过后再推进。不要测试内部实现。',
   implement: '按当前任务的验收标准实现最小改动，运行对应的测试和类型检查，交给独立节点复核。',
   'code-review':
@@ -50,7 +50,7 @@ export const directions: Record<Kind, string> = {
     '现在由开发者出题，请直接回答他提出的具体业务场景。按「结论、适用规则与出处、不确定项」推演，分清资料明确规定、推论与待确认事项。即使用户给了暗示也不能猜，用反例检验。不要继续主动采访，也不要编写 Spec。',
   spec: '本节点编写中文 Markdown 主 Spec。根据文档清单标明每份配套文档的范围，细节由相应文档节点独立生成，修订时返回完整新版。包含问题与目标、范围与非目标、用户行为、业务规则、状态变化、异常与并发、实现约束、待确认项和验收条件。将每个验收场景写成独立行 “- [ ] 前提…，当…，则…”。把上一轮开发者反问的边界场景写成可验证条款。未决项必须显式保留。',
   sign: '逐份核对 Spec 与附加文档，指出文档之间的矛盾、遗漏和不可验证的条件，给出具体修订建议。只由开发者签署。',
-  plan: '依据已确认的 Spec 与可用的上游交付物规划实施，当前节点只产出计划，不改文件。按可验证的交付单元拆分，例如接口 A、数据结构 B、跨模块联调，明确读写边界。仅真实依赖写进 after，无依赖任务可并行。可能写入同一文件的任务排出先后关系。用 strategy 区分类型，implementation 将展开测试、实现与独立审查，research 展开只读调研与复核，validation 只验证。不要重复拆这些内部环节。files 仅列出预计改动的相对路径，covers 对应输入里从 1 开始的 Spec 验收编号，所有编号至少覆盖一次。只有完整的 JSON 对象，不写 Markdown、注释、执行器或模型。格式 {"tickets":[{"id":"T1","title":"短标题","brief":"范围与约束","strategy":"implementation","files":["src/api.ts"],"criteria":["可验收结果"],"covers":[1],"after":[]},{"id":"T2","title":"联调","brief":"验证行为","strategy":"validation","files":[],"criteria":["实测结果"],"covers":[1],"after":["T1"]}]}。任务 1 到 32 项，编号唯一且无环。',
+  plan: '仅生成横向交付计划，不改文件。基于签署范围，按可以独立验收的业务能力、接口或组件拆分，每个结果一个可直接执行的任务。标题写清功能对象和变化，例如“库存扣减接口支持幂等重试”“订单页展示配送时段”。同一结果、同一组文件的细碎改动优先合并。内部的核实现状、写失败测试、实现、自测和代码检查放进 brief 与 criteria，不允许单列调研、复核、测试、审查、联调等过程节点。整体验证交给交付验收阶段。未定规则列在对应任务的 brief 中，说明何时需要停下来确认。只在必须消费另一任务结果或写入同一文件时设置 after，不得按文档顺序串行，不为增加并行度隐瞒冲突。互相独立的任务 after 为空。files 仅列预计改动的相对路径，covers 是 Spec 验收编号，从 1 开始，完整覆盖所有编号。仅返回 JSON，不写 Markdown、注释、Bot 或模型。格式 {"tickets":[{"id":"T1","title":"库存扣减接口支持幂等重试","brief":"同一业务号只扣一次，保留原响应格式","strategy":"delivery","files":["src/stock.ts"],"criteria":["重复请求返回原结果且不重复扣减"],"covers":[1],"after":[]}]}。按实际范围生成 1 到 32 项，编号唯一且无环。',
   test:
     '这是测试先行节点。只在允许的项目范围内新增或修改当前任务需要的测试，不改生产代码。选一个可观察行为，运行测试，报告测试位置、命令、关键失败与原因。此节点成功是已得到预期业务失败，非环境报错。如果既有实现已满足条件，给出实际运行的回归证据并说明。' +
     verdictRule,
@@ -76,7 +76,7 @@ export const defaultsFor: Record<Kind, string> = {
   challenge: '',
   spec: '请根据两轮对话起草完整 Spec。',
   sign: '帮我检查这份 Spec 还有哪些遗漏。',
-  plan: '根据确认后的 Spec 拆分任务和依赖。',
+  plan: '根据确认后的 Spec，按实际交付结果横向拆分可独立执行的任务和依赖。',
   test: '先为这个任务写一条可复现的失败测试。',
   build: '按测试与任务要求实现并验证。',
   review: '独立审查实现和测试是否符合要求。',
@@ -103,9 +103,6 @@ export function guide(s: Step, load: Load) {
         break
       case 'to-spec':
         material = raw(k).match(/<spec-template>([\s\S]*?)<\/spec-template>/)?.[1] || ''
-        break
-      case 'to-tickets':
-        material = raw(k).match(/<vertical-slice-rules>([\s\S]*?)<\/vertical-slice-rules>/)?.[1] || ''
         break
       case 'implement':
       case 'tdd':
@@ -213,10 +210,25 @@ export function compose(w: Workflow, s: Step, user: string, load: Load, settings
       }
     return false
   }
-  const inputs = Array.from(sources).map(id => {
-    const n = ref(id)
-    return { node: n.title, id, result: output(n), dialogue: historyAllowed(n) ? transcript(n) : undefined }
-  })
+  // A signed plan repeats all tickets. The executing Bot already receives its own
+  // approved task. Retain explicit history links and the actual dependency outputs.
+  const ticket = w.tickets.find(t => t.id === s.ticket)
+  const bundled = ticket?.strategy === 'delivery' || ticket?.strategy === 'reviewed'
+  const inputs = Array.from(sources)
+    .filter(id => !(bundled && ref(id).kind === 'plan' && !s.inputs?.[id]))
+    .map(id => {
+      const n = ref(id)
+      return { node: n.title, id, result: output(n), dialogue: historyAllowed(n) ? transcript(n) : undefined }
+    })
+  const requirement =
+    bundled && s.kind === 'build'
+      ? '本节点独立交付「' +
+        ticket.title +
+        '」。在这一次执行中核对现状和约束，先补充或运行能复现差异的测试，再完成最小实现、自查及回归测试。若已有实现满足要求，以实测证据说明。不要另拆调研、测试或评审节点，不修改其他任务的范围。缺少关键决策、权限或测试环境时，说明具体阻塞和最小待确认问题。返回实际变化、文件、测试命令与结果、各验收项的证据及未验证风险。' +
+        verdictRule
+      : s.kind === 'verify' && ticket
+        ? '只验证本任务约定的场景，结合真实执行证据逐项报告。整体验收由后续集成验证处理。' + verdictRule
+        : directions[s.kind]
   const data = {
     项目: w.name,
     目标: w.goal,
@@ -258,9 +270,12 @@ export function compose(w: Workflow, s: Step, user: string, load: Load, settings
       s.kind === 'plan'
         ? specItems(linkedSpec(w, s, true)).map((text, i) => ({ 编号: i + 1, 条件: text }))
         : undefined,
-    本次任务: taskInput(w.tickets.find(t => t.id === s.ticket)),
+    本次任务: taskInput(ticket),
     交付任务:
-      w.tickets.length && ['accept', 'verify'].includes(s.kind) && ancestors.some(n => n.kind === 'plan')
+      !ticket &&
+      w.tickets.length &&
+      ['accept', 'verify'].includes(s.kind) &&
+      ancestors.some(n => n.kind === 'plan')
         ? w.tickets.map(taskInput)
         : undefined,
     上游依据: inputs,
@@ -295,7 +310,7 @@ export function compose(w: Workflow, s: Step, user: string, load: Load, settings
     '## 当前节点要求\n' +
       (s.kind === 'sign' && !linkedSpec(w, s)
         ? directions.manual
-        : directions[s.kind].replaceAll('签署版 Spec', signed ? '签署版 Spec' : '当前目标和可用的上游产出')),
+        : requirement.replaceAll('签署版 Spec', signed ? '签署版 Spec' : '当前目标和可用的上游产出')),
     s.kind === 'custom' && s.mode === 'check' ? verdictRule : '',
     s.prompt ? '## 开发者配置的本节点补充指令\n' + s.prompt : '',
     '## 所依据的上下文\n' + JSON.stringify(data, null, 2),

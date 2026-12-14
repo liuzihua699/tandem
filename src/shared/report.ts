@@ -10,6 +10,7 @@ import {
   linkedSpec,
   documentNodes,
 } from './workflow.ts'
+import { visibleSteps } from './task-graph.ts'
 import { strategyName, waves } from './tickets.ts'
 
 /** Use the actual run for this instance. A replacement task can reuse the same short id. */
@@ -74,11 +75,12 @@ export function report(w: Workflow, runs: RunInfo[]) {
   const assigned = assignedTo(w, spec)
   const current = evidenceIndex(w, runs)
   const covered = specItems(spec)
-  const done = w.steps.filter(n => n.status === 'done').length
+  const rows = visibleSteps(w)
+  const done = rows.filter(n => n.status === 'done').length
   const summary = [
     w.origin || '四步开发法',
     date(w.updated),
-    done + '/' + w.steps.length + ' 个节点完成',
+    done + '/' + rows.length + ' 个节点完成',
     spec && latest(spec)
       ? 'Spec v' + spec.revisions.length + (signed ? ' 已签署' : spec.stale ? ' 已失效' : ' 未签署')
       : '',
@@ -93,12 +95,12 @@ export function report(w: Workflow, runs: RunInfo[]) {
     table(
       ['阶段', '完成节点', '阶段资料', '有效产物'],
       stages.map((name, i) => {
-        const group = w.steps.filter(s => s.phase === i)
+        const group = rows.filter(s => s.phase === i)
         return [
           name,
           group.filter(s => s.status === 'done').length + ' / ' + group.length,
           String(w.materials.filter(m => m.phase === i).length),
-          String(group.filter(n => !n.stale && latest(n)).length),
+          String(w.steps.filter(n => n.phase === i && !n.stale && latest(n)).length),
         ]
       }),
     ),
@@ -161,7 +163,9 @@ export function report(w: Workflow, runs: RunInfo[]) {
             return [
               String(i + 1),
               t.id + ' · ' + t.title,
-              strategyName(t),
+              strategyName(
+                !t.strategy && group.some(s => s.kind === 'test') ? { ...t, strategy: 'implementation' } : t,
+              ),
               t.after.join('、') || '无',
               group.filter(s => s.status === 'done').length + ' / ' + group.length,
             ]

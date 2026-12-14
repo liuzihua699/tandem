@@ -1,3 +1,4 @@
+import { workLabel, visibleSteps, taskGraph } from '../shared/task-graph'
 import { useState } from 'react'
 import { Usage } from './Usage'
 import { DocumentLedger } from './Documents'
@@ -42,7 +43,7 @@ export function Delivery() {
   const { flow: w, settings, open, changePhase, exportDoc, runs, focus, select } = useStudio()
   const [showAll, toggle] = useState(false)
   const [filter, choose] = useState<'all' | 'open' | 'proof'>('all')
-  const steps = w.steps,
+  const steps = visibleSteps(w),
     live = steps.filter(s => s.status === 'running')
   const finished = steps.filter(s => s.status === 'done').length
   const eligible = ready(w)
@@ -61,12 +62,11 @@ export function Delivery() {
   const checks = checklist(w)
   const checked = checks.filter(c => w.checks.includes(c.key)).length
   const accept = steps.find(n => n.kind === 'accept')
-  const done = w.tickets.filter(t =>
-    w.steps.filter(n => n.ticket === t.id).every(n => n.status === 'done'),
-  ).length
+  const { tasks } = taskGraph(w)
+  const done = tasks.filter(t => t.current.status === 'done').length
   const progress = steps.length ? Math.round((finished / steps.length) * 100) : 0
   const current = evidenceIndex(w, runs)
-  const gates = steps.filter(n => needsVerdict(n) || n.merge)
+  const gates = w.steps.filter(n => needsVerdict(n) || n.merge)
   const missing = (n: Step) => {
     const r = current(n)
     return !!n.proofIssue || (!w.demo && !n.merge && n.status === 'done' && !r?.evidence?.results)
@@ -160,10 +160,7 @@ export function Delivery() {
             </div>
             {issues.slice(0, showAll ? undefined : 3).map(n => (
               <button key={n.id} onClick={() => focus(n.id)}>
-                <span className="ellipsis grow">
-                  {n.ticket ? n.ticket + ' · ' : ''}
-                  {n.title}
-                </span>
+                <span className="ellipsis grow">{workLabel(w, n)}</span>
                 <StateTag w={w} s={n} plain />
                 <ArrowRight size={14} />
               </button>
@@ -176,7 +173,7 @@ export function Delivery() {
             {w.tickets.length > 0 && (
               <small>
                 {activePlan(w) ? '任务完成 ' : '计划待确认 · 旧任务 '}
-                {done}/{w.tickets.length}　·　自动返修 {reworks} 次
+                {done}/{tasks.length}　·　自动返修 {reworks} 次
               </small>
             )}
           </div>
@@ -194,8 +191,8 @@ export function Delivery() {
                     <button
                       key={n.id}
                       onClick={() => focus(n.id)}
-                      title={(n.ticket ? n.ticket + ' · ' : '') + n.title + ' · ' + state(w, n).label}
-                      aria-label={'定位 ' + n.title}
+                      title={workLabel(w, n) + ' · ' + state(w, n).label}
+                      aria-label={'定位 ' + workLabel(w, n)}
                       className={cn('progress-mark', n.status, issues.includes(n) && 'decision-needed')}
                     />
                   ))}
@@ -280,10 +277,7 @@ export function Delivery() {
                   >
                     <Glyph s={n} size="sm" />
                     <span className="item-name">
-                      <b className="ellipsis">
-                        {n.ticket ? n.ticket + ' · ' : ''}
-                        {n.title}
-                      </b>
+                      <b className="ellipsis">{workLabel(w, n)}</b>
                       <small className={cn('ellipsis', missing(n) && 'warn-text')}>
                         {n.merge
                           ? n.status === 'done'
@@ -320,7 +314,7 @@ export function Delivery() {
               .exchanges!.slice(-5)
               .reverse()
               .map(q => {
-                const n = steps.find(n => n.id === q.from && n.instanceId === q.fromInstance)
+                const n = w.steps.find(n => n.id === q.from && n.instanceId === q.fromInstance)
                 return (
                   <button
                     key={q.id}

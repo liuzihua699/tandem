@@ -8,6 +8,7 @@ import type { Store } from './store.ts'
 export const exampleTickets: Ticket[] = [
   {
     id: 'T1',
+    strategy: 'implementation',
     covers: [1],
     files: ['src/claims/edit.ts'],
     title: '修改金额与重新提交',
@@ -17,6 +18,7 @@ export const exampleTickets: Ticket[] = [
   },
   {
     id: 'T2',
+    strategy: 'implementation',
     covers: [2, 3],
     files: ['src/claims/callback.ts'],
     title: '隔离迟到的审批结果',
@@ -26,6 +28,7 @@ export const exampleTickets: Ticket[] = [
   },
   {
     id: 'T3',
+    strategy: 'implementation',
     covers: [2],
     files: ['src/claims/history.ts'],
     title: '查看版本审批记录',
@@ -73,6 +76,7 @@ const parallelSpec = `# 给订单增加配送时段
 const parallelTickets: Ticket[] = [
   {
     id: 'API',
+    strategy: 'implementation',
     title: '实施接口 A',
     brief: '处理配送时段的输入、校验和输出，按照已约定的存储接口使用测试替身。',
     files: ['src/orders/create.ts', 'tests/orders.test.ts'],
@@ -82,6 +86,7 @@ const parallelTickets: Ticket[] = [
   },
   {
     id: 'DB',
+    strategy: 'implementation',
     title: '调整表结构 B',
     brief: '扩展存储层，兼容历史订单。独立验证迁移的前向与回退行为。',
     files: ['db/014_delivery_slot.sql'],

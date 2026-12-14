@@ -1,3 +1,4 @@
+import { workLabel } from '../shared/task-graph'
 import { createContext, useContext, useEffect, useState, useRef } from 'react'
 import type { ReactNode, ButtonHTMLAttributes } from 'react'
 import {
@@ -137,7 +138,7 @@ export function state(w: Workflow, s: Step) {
   return { label: '就绪', color: 'blue', icon: CircleDashed }
 }
 export type Page = 'delivery' | 'canvas' | 'documents' | 'runs' | 'outputs' | 'list'
-export type Tab = 'collab' | 'chat' | 'events' | 'context' | 'output'
+export type Tab = 'task' | 'collab' | 'chat' | 'events' | 'context' | 'output'
 export type PhaseFilter = Phase | 'all'
 export type Overlay =
   | { name: 'designer'; id: string; graph: Blueprint }
@@ -396,10 +397,7 @@ export function Dependency({ id }: { id: string }) {
   return (
     <button className="ref-row" onClick={() => focus(id)}>
       <Glyph s={d} size="sm" />
-      <span className="grow ellipsis">
-        {d.ticket ? d.ticket + ' · ' : ''}
-        {d.title}
-      </span>
+      <span className="grow ellipsis">{workLabel(w, d)}</span>
       <StateTag w={w} s={d} plain />
       <ChevronRight size={15} />
     </button>

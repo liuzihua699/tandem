@@ -33,13 +33,13 @@ export function MergePanel() {
     if (
       !(await confirm({
         title: '基于最新主工程重做 ' + s.ticket + '？',
-        body: '本任务会从测试重新开始，并重新验证依赖它的下游。其他独立任务、已合入的文件和旧副本都保留。下次运行需重新授权写入。',
+        body: '本任务会从头执行，并重新验证依赖它的下游。其他独立任务、已合入的文件和旧副本都保留。下次运行需重新授权写入。',
         ok: '重建此项',
       }))
     )
       return
     const next = await act({ type: 'refreshSpace', id: s.id })
-    const start = next.steps.find(n => n.ticket === s.ticket && n.kind === 'test')
+    const start = next.steps.find(n => n.ticket === s.ticket && (n.kind === 'test' || n.kind === 'build'))
     if (start) focus(start.id)
     toast('已重置该任务，运行时将重新创建副本')
   }

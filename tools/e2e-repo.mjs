@@ -181,6 +181,7 @@ try {
   )
   assert.ok(info.events.some(e => e.kind === 'result' && e.detail.includes('node --test')))
   assert.equal(snapshot.runs.find(r => r.node === 'T1-review').agent, 'dsh')
+  await click('步骤连线')
   await p.locator('[data-id="T1-build"]').click()
   await click('动向')
   await p.locator('.workspace-delta button').first().click()
@@ -217,6 +218,8 @@ try {
     'regenerated task must not inherit archived prompts',
   )
   await p.locator('button.stage').filter({ hasText: '开发任务' }).click()
+  await p.locator('.task-node').filter({ hasText: '相同编号的新版任务' }).waitFor()
+  await click('步骤连线')
   await p.locator('[data-id="T1-build"]').click()
   await click('动向')
   await p.getByText('还没有运行记录').waitFor()
@@ -265,9 +268,11 @@ try {
     ['spec', '编写 Spec', undefined, 0],
     ['sign', '签署确认', 'spec', 0],
     ['plan', '开始实施', 'sign', 0],
-    ['accept', '交付验收', 'plan', 2],
+    ['verify', '集成验证', 'plan', 2],
   ])
     await act({ type: 'add', kind, title, after, phase, prompt: '' })
+  const verification = (await state()).flow.steps.find(s => s.kind === 'verify').id
+  await act({ type: 'add', kind: 'accept', title: '交付验收', after: verification, phase: 2, prompt: '' })
   await act({ type: 'save', id: 'spec', text: '# 需求确认\n- [ ] 实施接口 A\n- [ ] 调整表结构 B' })
   await approve('spec')
   await approve('sign')
@@ -287,6 +292,7 @@ try {
   await p.reload()
   await enterProject(p, id)
   await click('编辑并确认任务')
+  assert.equal(await p.getByLabel('任务类型', { exact: true }).inputValue(), 'delivery')
   await p.getByLabel('隔离并行实施', { exact: true }).check()
   await p.getByLabel('要求工具结果', { exact: true }).check()
   await p.getByLabel('自动返修', { exact: true }).selectOption('1')
@@ -306,7 +312,11 @@ try {
   await p.waitForTimeout(220)
   await captureHidden(app, resolve('artifacts/24-roles.png'))
   await click('确认并生成节点')
-  await p.locator('[data-id="API-test"]').waitFor()
+  await p.locator('[data-id="API-build"]').waitFor()
+  assert.deepEqual(
+    (await state()).flow.steps.filter(s => s.ticket).map(s => s.id),
+    ['API-build', 'API-review', 'API-merge', 'DB-build', 'DB-review', 'DB-merge'],
+  )
   assert.equal((await step('DB-build')).agent, 'claude')
   assert.equal((await step('DB-build')).bot.id, 'api-builder')
   assert.equal((await step('API-review')).bot.id, 'api-reviewer')
@@ -336,15 +346,17 @@ try {
   assert.equal(multi.runs.filter(r => r.node === 'API-build').length, 2)
   assert.equal(multi.runs.filter(r => r.node === 'DB-build').length, 1)
   assert.ok(multi.flow.exchanges.find(x => x.revision && x.reply.includes('数字字符串')))
-  assert.equal((await step('E2E-verify')).status, 'idle')
-  const pair = multi.runs.filter(r => r.node.endsWith('-test'))
+  assert.equal((await step(verification)).status, 'idle')
+  const pair = ['API-build', 'DB-build'].map(
+    id => multi.runs.filter(r => r.node === id).sort((a, b) => a.start - b.start)[0],
+  )
   assert.equal(pair.length, 2)
   assert.ok(pair[0].start < pair[1].end && pair[1].start < pair[0].end)
   assert.notEqual(pair[0].workspace, pair[1].workspace)
   assert.equal(multi.runs.find(r => r.node === 'DB-build').model, 'sonnet')
   assert.equal(existsSync(join(parallel, 'api.cjs')), false)
   assert.equal(existsSync(join(parallel, 'schema.cjs')), false)
-  await p.getByRole('button', { name: '执行节点', exact: true }).click()
+  await p.getByRole('button', { name: '步骤连线', exact: true }).click()
   for (const [code, filename] of [
     ['API', 'api.cjs'],
     ['DB', 'schema.cjs'],
@@ -389,8 +401,9 @@ try {
   assert.equal(localGit('rev-parse', 'HEAD'), baseHead)
   assert.equal(localGit('diff', '--cached', '--name-only'), '')
   await click('运行流程')
-  await wait(async () => (await step('E2E-verify')).status === 'done')
-  assert.deepEqual((await step('accept')).deps, ['E2E-verify'])
+  await wait(async () => (await step(verification)).status === 'done')
+  assert.deepEqual((await step(verification)).deps, ['API-merge', 'DB-merge'])
+  assert.deepEqual((await step('accept')).deps, [verification])
   const queue = await state()
   for (const c of checklist(queue.flow)) await act({ type: 'check', key: c.key, value: true })
   await approve('accept')
@@ -406,8 +419,8 @@ try {
   for (const part of [
     '交付总览',
     'Spec 条款追踪',
-    'API、E2E',
-    'DB、E2E',
+    '实施接口 A',
+    '调整表结构 B',
     '任务依赖',
     '验证与合入证据',
     '人工验收清单',
@@ -423,7 +436,10 @@ try {
   await click('待核查')
   assert.equal(await p.locator('.proof-row .item-name').count(), 0)
   await p.locator('.delivery-section .batch-views').getByRole('button', { name: '全部', exact: true }).click()
-  await p.locator('.proof-row .item-name').filter({ hasText: 'DB · 实现与自测' }).click()
+  await p
+    .locator('.proof-row .item-name b')
+    .filter({ hasText: /^DB · 调整表结构 B$/ })
+    .click()
   await p.locator('.tab.active').filter({ hasText: '动向' }).waitFor()
   assert.deepEqual(errors, [])
   console.log(

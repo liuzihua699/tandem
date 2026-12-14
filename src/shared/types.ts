@@ -246,7 +246,7 @@ export const ticketSchema = z.object({
   bot: botSchema.optional(),
   agent: agentSchema.optional(),
   model: model.optional(),
-  strategy: z.enum(['implementation', 'research', 'validation']).optional(),
+  strategy: z.enum(['delivery', 'reviewed', 'implementation', 'research', 'validation']).optional(),
   covers: z.array(z.int().min(1).max(10000)).max(500).optional(),
   files: z.array(z.string().trim().min(1).max(350)).max(100).optional(),
 })
@@ -501,6 +501,7 @@ export const actionSchema = z.discriminatedUnion('type', [
     isolated: z.boolean().optional(),
     reworkLimit: z.int().min(0).max(2).optional(),
   }),
+  z.object({ type: z.literal('bundleTests'), plan: id, ids: z.array(id).min(1).max(32) }),
   z.object({ type: z.literal('refreshSpace'), id }),
   z.object({ type: z.literal('reopen'), id, text: text.optional() }),
   z.object({ type: z.literal('feedback'), id, target: id, text: text.min(1) }),

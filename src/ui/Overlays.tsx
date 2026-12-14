@@ -1,3 +1,4 @@
+import { workLabel } from '../shared/task-graph'
 import { useState, useEffect } from 'react'
 import { ArrowRight, BookOpen, Search, FileText, Terminal, Clock3, SearchX } from 'lucide-react'
 import { names } from '../shared/types'
@@ -135,10 +136,7 @@ function Find() {
           {results.map(s => (
             <button className="ref-row" key={s.id} onClick={() => go(s.id)}>
               <Glyph s={s} size="sm" />
-              <span className="grow ellipsis">
-                {s.ticket && s.ticket + ' · '}
-                {s.title}
-              </span>
+              <span className="grow ellipsis">{workLabel(w, s)}</span>
               <small>{stagesOf(w)[s.phase]}</small>
               <StateTag w={w} s={s} plain />
             </button>
@@ -236,7 +234,7 @@ function Help() {
     [
       '03',
       '分项开发',
-      '实施、调研、验证会展开为不同的节点。共享工程按顺序写入。勾选「隔离并行实施」后使用独立 Git 副本，可选有限返修，审查后由你核对并合入。',
+      '每张任务卡对应一项可验收的交付。打开卡片看目标、执行人、证据和依赖。默认在一次执行中完成实施与自测。共享工程按顺序写入。勾选「隔离并行实施」后使用独立 Git 副本，审查后由你核对并合入。',
     ],
     [
       '04',

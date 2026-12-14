@@ -11,6 +11,7 @@ export function useCanvasView(
   nodes: Node[],
   layout: object,
   fan = false,
+  preferred?: string,
 ) {
   const key = 'canvas/' + id + '/' + phase + '/' + mode
   const ref = useRef<HTMLDivElement>(null)
@@ -24,10 +25,13 @@ export function useCanvasView(
   })
   const saved = useRef(initial)
   const latest = useRef(nodes)
+  const anchor = useRef(preferred)
+  const showingAll = useRef(false)
   const pending = useRef<Viewport | undefined>(undefined)
   const automatic = useRef<Viewport | undefined>(undefined)
   useLayoutEffect(() => {
     latest.current = nodes
+    anchor.current = preferred
   })
   const flush = useCallback(() => {
     if (!pending.current || !ref.current) return
@@ -68,8 +72,9 @@ export function useCanvasView(
     const { clientWidth: width, clientHeight: height } = ref.current
     if (!width || !height) return
     flush()
-    const target =
-      restoreView(latest.current, { width, height }, saved.current) ??
+    const restored = restoreView(latest.current, { width, height }, saved.current)
+    let target =
+      restored ??
       getViewportForBounds(
         getNodesBounds(latest.current),
         width,
@@ -78,6 +83,27 @@ export function useCanvasView(
         1.12,
         mode === 'map' ? 0.15 : { top: '30px', bottom: '75px', x: fan ? '40px' : '28px' },
       )
+    // Keep the initial work item legible on long task graphs. A saved view or
+    // explicit fit always wins, including when the inspector changes width.
+    if (!restored && !showingAll.current && target.zoom < 0.77 && anchor.current) {
+      const first = latest.current.find(n => n.id === anchor.current)
+      if (first) {
+        const zoom = Math.min(1, Math.max(0.6, (width - 36) / (first.width || 320)))
+        const bounds = getNodesBounds(latest.current)
+        const keepInside = (focus: number, origin: number, length: number, size: number) => {
+          if (length * zoom + 56 <= size) return (size - length * zoom) / 2 - origin * zoom
+          return Math.min(
+            28 - origin * zoom,
+            Math.max(size - 28 - (origin + length) * zoom, size / 2 - focus * zoom),
+          )
+        }
+        target = {
+          x: keepInside(first.position.x + (first.width || 0) / 2, bounds.x, bounds.width, width),
+          y: keepInside(first.position.y + (first.height || 0) / 2, bounds.y, bounds.height, height - 45),
+          zoom,
+        }
+      }
+    }
     automatic.current = target
     void setViewport(target)
   }, [setViewport, flush, mode, fan])
@@ -102,6 +128,7 @@ export function useCanvasView(
     events: { defaultViewport: initial, onMove, onMoveEnd: flush },
     fit: () => {
       reset()
+      showingAll.current = true
       place()
     },
     reset,

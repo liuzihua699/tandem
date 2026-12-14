@@ -126,31 +126,22 @@ if (prompt.includes('并行交付验收')) {
             after: [],
             covers: [2],
           },
-          {
-            id: 'E2E',
-            title: '接口和数据结构联调',
-            strategy: 'validation',
-            brief: '两项验证需同时通过',
-            criteria: ['联调成功'],
-            after: ['API', 'DB'],
-            covers: [1, 2],
-          },
         ],
       })
       break
-    case '编写失败测试':
+    case '实施接口 A':
+    case '调整表结构 B':
       assert.ok(process.cwd().includes('task-spaces'))
-      writeFileSync(
-        marker + '.test.cjs',
-        marker === 'api'
-          ? "const assert=require('node:assert/strict');const api=require('./api.cjs');assert(!api(0));assert(api(1))\n"
-          : "const assert=require('node:assert/strict');assert(require('./schema.cjs').includes('version'))\n",
-      )
-      check(marker + '.test.cjs', false)
-      text = '失败测试已复现 ' + marker + '\n[TANDEM:PASS]'
-      break
-    case '实现与自测':
-      assert.ok(process.cwd().includes('task-spaces'))
+      assert.match(prompt, /在这一次执行中/)
+      if (!payload.退回意见) {
+        writeFileSync(
+          marker + '.test.cjs',
+          marker === 'api'
+            ? "const assert=require('node:assert/strict');const api=require('./api.cjs');assert(!api(0));assert(api(1))\n"
+            : "const assert=require('node:assert/strict');assert(require('./schema.cjs').includes('version'))\n",
+        )
+        check(marker + '.test.cjs', false)
+      }
       if (marker === 'api' && payload.退回意见) {
         assert.match(payload.退回意见, /数字字符串/)
         writeFileSync('api.cjs', "module.exports = n => typeof n === 'number' && n > 0\n")
@@ -216,6 +207,7 @@ if (prompt.includes('并行交付验收')) {
         tickets: [
           {
             id: 'T1',
+            strategy: 'implementation',
             title: '检查金额',
             covers: [1],
             brief: '只允许正数',

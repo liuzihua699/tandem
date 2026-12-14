@@ -1,3 +1,4 @@
+import { visibleSteps, taskGraph } from '../shared/task-graph'
 import { useState, useEffect } from 'react'
 import { usePins } from './pins'
 import { ArchiveAction } from './Archive'
@@ -323,7 +324,9 @@ export function ProjectNav() {
 
 export function StagesNav() {
   const { flow: w, phase, changePhase, open } = useStudio()
-  const done = w.steps.filter(n => n.status === 'done').length
+  const visible = visibleSteps(w)
+  const supporting = new Set(taskGraph(w).support.map(t => t.ticket.id))
+  const done = visible.filter(n => n.status === 'done').length
   useEffect(() => {
     document.querySelector('.stage-strip .chosen')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [phase, w.id])
@@ -343,12 +346,14 @@ export function StagesNav() {
           <Layers size={14} />
           <span>全流程</span>
           <small>
-            {done}/{w.steps.length}
+            {done}/{visible.length}
           </small>
         </button>
         {stagesOf(w).map((label, i) => {
-          const group = w.steps.filter(n => n.phase === i),
-            fin = group.filter(s => s.status === 'done').length
+          const group = visible.filter(n => n.phase === i)
+          const cards = group.filter(n => !n.ticket || !supporting.has(n.ticket))
+          const fin = cards.filter(s => s.status === 'done').length
+          const finished = !!group.length && group.every(s => s.status === 'done')
           return (
             <button
               className={cn('stage', phase === i && 'chosen')}
@@ -356,8 +361,8 @@ export function StagesNav() {
               title={label}
               onClick={() => changePhase(i as Phase)}
             >
-              <b className={cn('stage-num', fin && fin === group.length && 'checked')}>
-                {fin && fin === group.length ? <Check size={11} /> : i + 1}
+              <b className={cn('stage-num', finished && 'checked')}>
+                {finished ? <Check size={11} /> : i + 1}
               </b>
               <span className="ellipsis">{label}</span>
               {group.some(n => n.status === 'running') ? (
@@ -365,7 +370,9 @@ export function StagesNav() {
               ) : (
                 <small>
                   {group.length
-                    ? fin + '/' + group.length
+                    ? fin === cards.length && !finished
+                      ? '待验证'
+                      : fin + '/' + cards.length
                     : i === taskPhaseOf(w) && w.steps.some(s => s.kind === 'plan') && !w.tickets.length
                       ? '待拆分'
                       : '0/0'}

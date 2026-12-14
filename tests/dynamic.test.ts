@@ -17,6 +17,7 @@ const tasks: Ticket[] = [
   },
   {
     id: 'B',
+    strategy: 'implementation',
     title: '表结构',
     brief: '扩展字段',
     criteria: ['保留旧数据'],

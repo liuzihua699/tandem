@@ -6,6 +6,7 @@ const exe = resolve('release', 'Tandem-' + version + '-win32-x64', 'Tandem.exe')
 for (const script of [
   'e2e-mcp',
   'e2e-view',
+  'e2e-deliveries',
   'e2e-usage',
   'e2e-archive',
   'e2e-pickers',

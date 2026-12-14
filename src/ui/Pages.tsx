@@ -1,3 +1,4 @@
+import { workLabel, workTitle, visibleSteps, partTitle } from '../shared/task-graph'
 import { useState } from 'react'
 import {
   Files,
@@ -61,7 +62,7 @@ export function PageContent() {
     s =>
       (scope === 'all' || scope === String(s.phase)) &&
       latest(s) &&
-      matches(s.title, s.id, latest(s)?.content),
+      matches(workLabel(w, s), s.id, latest(s)?.content),
   )
   const docsList = w.materials.filter(
     m =>
@@ -205,10 +206,13 @@ export function PageContent() {
                 </span>
                 <span className="item-name">
                   <b className="ellipsis">
-                    {!w.steps.some(s => ownsRun(s, r)) && '已归档 · '}
-                    {([...w.steps, ...w.archived].find(s => ownsRun(s, r))?.ticket || '') &&
-                      r.node.replace(/-(test|review|build)$/, '') + ' · '}
-                    {r.title}
+                    {(() => {
+                      const current = w.steps.find(s => ownsRun(s, r))
+                      const past = w.archived.find(s => ownsRun(s, r))
+                      return current
+                        ? workLabel(w, current)
+                        : '已归档 · ' + (past?.ticket ? past.ticket + ' · ' : '') + r.title
+                    })()}
                   </b>
                   <small className="ellipsis">
                     {names[r.agent]} · {when(r.start)} {r.end && ' · ' + duration(r.start, r.end)}
@@ -245,10 +249,7 @@ export function PageContent() {
               <button onClick={() => select(s.id, 'output')}>
                 <Glyph s={s} />
                 <span className="item-name">
-                  <b className="ellipsis">
-                    {s.ticket && s.ticket + ' · '}
-                    {s.title}
-                  </b>
+                  <b className="ellipsis">{workLabel(w, s)}</b>
                   <small className="ellipsis">
                     {phases[s.phase]} · v{s.revisions.length} · {when(latest(s)!.at)} ·{' '}
                     {chars(latest(s)!.content)}
@@ -293,7 +294,8 @@ export function PageContent() {
 function Steps() {
   const { flow: w, phase, select, selected, panel, changePhase, open } = useStudio()
   const phases = stagesOf(w)
-  const groups = phases.map((_, i) => w.steps.filter(s => s.phase === i))
+  const visible = visibleSteps(w)
+  const groups = phases.map((_, i) => visible.filter(s => s.phase === i))
   return (
     <div className="lib-body step-list">
       {groups.map(
@@ -329,11 +331,14 @@ function Steps() {
                     <span className="item-name">
                       <b className="ellipsis">
                         {s.ticket && s.ticket + ' · '}
-                        {s.title}
+                        {workTitle(w, s)}
                       </b>
                       <small className="ellipsis">
                         {s.ticket
-                          ? w.tickets.find(t => t.id === s.ticket)?.title
+                          ? partTitle(
+                              s,
+                              w.tickets.find(t => t.id === s.ticket),
+                            )
                           : s.skill
                             ? 'Matt / ' + s.skill
                             : s.kind === 'custom'

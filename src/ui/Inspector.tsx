@@ -1,3 +1,4 @@
+import { partTitle, workTitle, workLabel, taskGraph } from '../shared/task-graph'
 import { DocumentsBar } from './Documents'
 import { linkValue } from '../shared/mcp'
 import { confirmsDocuments, workspaceOf, materialsFor } from '../shared/workflow'
@@ -26,7 +27,7 @@ import {
 } from 'lucide-react'
 import { botOf } from '../shared/bots'
 import { names } from '../shared/types'
-import type { Trace, RunInfo, Message } from '../shared/types'
+import type { Trace, RunInfo, Run, Message } from '../shared/types'
 import { Collaboration } from './Collaboration'
 import {
   blockers,
@@ -58,9 +59,11 @@ import {
 import type { Tab } from './ui'
 import { Activity, Context } from './Trace'
 import { Output } from './Output'
+import { TaskDetail } from './TaskDetail'
 import { MergePanel } from './MergePanel'
 
 const tabs: [Tab, string][] = [
+  ['task', '任务'],
   ['chat', '对话'],
   ['events', '动向'],
   ['context', '上下文'],
@@ -87,6 +90,7 @@ export function Inspector() {
     flow: w,
     tab,
     changeTab,
+    select,
     selected: s,
     setPanel,
     setWide,
@@ -96,6 +100,12 @@ export function Inspector() {
     runId,
     settings,
   } = useStudio()
+  const task = s.ticket ? taskGraph(w).all.find(t => t.ticket.id === s.ticket) : undefined
+  // While the operator is looking at a whole delivery, follow its next step.
+  // Explicit conversation, output and history tabs stay on the selected step.
+  useEffect(() => {
+    if (tab === 'task' && task && s.id !== task.current.id) select(task.current.id, 'task')
+  }, [tab, s.id, task?.current.id])
   const boxId = s.bot?.sandbox ?? s.sandbox
   const box = settings.sandboxes.find(v => v.id === boxId)
   const list = runs.filter(r => ownsRun(s, r))
@@ -103,11 +113,23 @@ export function Inspector() {
   const [lastTrace, setLast] = useState<Trace>()
   useEffect(() => {
     setLast(undefined)
-    if (!s.runId) return
-    return window.tandem.listen(n => {
-      if (n.kind === 'trace' && n.runId === s.runId) setLast(n.event)
+    if (!s.runId || s.status !== 'running') return
+    let alive = true
+    const meaningful = (t: Trace) => !['usage', 'session'].includes(t.kind)
+    const off = window.tandem.listen(n => {
+      if (n.kind === 'trace' && n.runId === s.runId && meaningful(n.event)) setLast(n.event)
     })
-  }, [s.runId])
+    // Restore the current action when opening a running node mid-command.
+    void api<Run>({ cmd: 'runInfo', id: s.runId })
+      .then(r => {
+        if (alive) setLast(current => current ?? r.events.filter(meaningful).at(-1))
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+      off()
+    }
+  }, [s.runId, s.status])
   const deps = blockers(w, s)
   const onAir = s.status === 'running'
   const linkDocs =
@@ -115,23 +137,28 @@ export function Inspector() {
   const linked = linkDocs.filter(m => box?.grants?.some(g => g.reader && linkValue(m.url!, g.reader))).length
   const hasReader = settings.sandboxes.some(b => b.grants?.some(g => g.reader))
   return (
-    <section className="inspector" aria-label="节点详情">
+    <section className={cn('inspector', task && 'has-work')} aria-label="节点详情">
       <div className="inspector-heading">
         <Glyph s={s} />
         <div className="grow">
           <div className="h-top">
-            <h2 title={s.title} className="ellipsis">
-              {s.title}
+            <h2 title={workTitle(w, s)} className="ellipsis">
+              {workTitle(w, s)}
             </h2>
           </div>
           <div className="node-caption">
             <StateTag w={w} s={s} plain />
             <span>·</span>
+            {task && (
+              <span className="ellipsis">
+                {task.ticket.id} · {partTitle(s, task.ticket)}
+              </span>
+            )}
             {boxId ? (
               <button title="查看沙箱设置" onClick={() => open({ name: 'settings', tab: 'sandboxes' })}>
                 {'沙箱 · ' + (box?.name || '不可用')}
               </button>
-            ) : s.skill ? (
+            ) : task ? null : s.skill ? (
               <button title="查看内置技能" onClick={() => open({ name: 'skills', skill: s.skill })}>
                 Matt / {s.skill}
               </button>
@@ -161,16 +188,18 @@ export function Inspector() {
         </div>
       </div>
       <div className="tabbar">
-        {tabs.map(([key, title]) => (
-          <button key={key} className={cn('tab', tab === key && 'active')} onClick={() => changeTab(key)}>
-            {title}
-            {key === 'events' && onAir ? (
-              <i className="blink" />
-            ) : key === 'output' && !!s.revisions.length ? (
-              <em>{s.revisions.length}</em>
-            ) : null}
-          </button>
-        ))}
+        {tabs
+          .filter(([key]) => key !== 'task' || task)
+          .map(([key, title]) => (
+            <button key={key} className={cn('tab', tab === key && 'active')} onClick={() => changeTab(key)}>
+              {title}
+              {key === 'events' && onAir ? (
+                <i className="blink" />
+              ) : key === 'output' && !!s.revisions.length ? (
+                <em>{s.revisions.length}</em>
+              ) : null}
+            </button>
+          ))}
       </div>
       {tab === 'chat' && !!linkDocs.length && !onAir && s.status !== 'done' && (
         <div className={cn('mcp-notice', linked && 'enabled')}>
@@ -204,7 +233,9 @@ export function Inspector() {
         </div>
       )}
       {onAir && <Running run={list.find(r => r.id === s.runId)} last={lastTrace} />}
-      {tab === 'events' ? (
+      {tab === 'task' && task ? (
+        <TaskDetail key={task.ticket.id} task={task} />
+      ) : tab === 'events' ? (
         <Activity runs={list} active={activeRun} />
       ) : tab === 'context' ? (
         <Context runs={list} active={activeRun} />
@@ -219,7 +250,7 @@ export function Inspector() {
       ) : (
         <Chat />
       )}
-      {deps.length > 0 && tab !== 'context' && tab !== 'events' && tab !== 'collab' ? (
+      {deps.length > 0 && tab !== 'task' && tab !== 'context' && tab !== 'events' && tab !== 'collab' ? (
         <div className="blocked">
           <p>
             <LockKeyhole size={13} />
@@ -326,7 +357,7 @@ const intro: Record<string, string> = {
   ask: '我会结合文档和会议笔记，每次问一个需要你决定的问题，并给出建议和理由。',
   challenge: '轮到你出题了。挑一个你和产品经理讨论过的例外，先别说答案，看看 AI 怎么推演。',
   spec: '把两轮问答整理成可审阅的规格，反问过的场景会写入验收条件。',
-  plan: '按可独立验证的行为拆分任务，明确验收条件和依赖关系。确认后可在画布逐项执行。',
+  plan: '按可独立验收的功能、接口或组件横向拆分。每项包含实施和测试要求，确认后在任务图中展开。',
   sign: '可以先请 Agent 对照检查 Spec 和配套文档，再由你在「产出」中确认。',
   accept: '对照签署版 Spec 和集成结果验证实际行为。人工签收在「产出」中完成。',
 }
@@ -608,7 +639,7 @@ export function Complete() {
     const count = invalidated(w, s.id).length - 1
     if (
       !(await confirm({
-        title: '重新打开「' + s.title + '」？',
+        title: '重新打开「' + workLabel(w, s) + '」？',
         body:
           count > 0
             ? '将使 ' + count + ' 个相关下游节点变为待重新执行。原有消息和产出会保留，本操作不会撤销代码。'
@@ -636,7 +667,7 @@ export function Complete() {
       )}
       <div className="grow" />
       {dest ? (
-        <Button title={dest.title} onClick={() => focus(dest.id)}>
+        <Button title={workLabel(w, dest)} onClick={() => focus(dest.id)}>
           {dest !== first ? '前置节点' : '下一节点'}
           <ArrowRight size={15} />
         </Button>

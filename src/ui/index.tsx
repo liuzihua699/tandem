@@ -27,6 +27,8 @@ import './pickers.css'
 import './archive.css'
 import './usage.css'
 import './mcp.css'
+import './tasks.css'
+import { taskGraph } from '../shared/task-graph'
 
 // Shared UI context for an empty workspace. The main process never stores or runs this view.
 const emptyView = { ...createFlow({ name: '', root: '', goal: '' }, blank()), id: '' }
@@ -101,7 +103,7 @@ function App() {
       setPhase(next.phase)
       setId(next.id)
       setPanel(!!next.id)
-      setTab(startTab(next.kind, next.status))
+      setTab(next.merge ? 'output' : next.ticket ? 'task' : startTab(next.kind, next.status))
       setRun(undefined)
       setPage('canvas')
       setWide(false)
@@ -182,7 +184,7 @@ function App() {
   const select = (id: string, t?: Tab, r?: string) => {
     const s = node(flow, id)
     setId(id)
-    setTab(t || startTab(s.kind, s.status))
+    setTab(t || (s.ticket ? 'task' : startTab(s.kind, s.status)))
     setPanel(true)
     setRun(r)
   }
@@ -190,7 +192,7 @@ function App() {
     const s = node(flow, id)
     if (phase !== 'all') setPhase(s.phase)
     setPage('canvas')
-    select(id)
+    select(id, s.merge ? 'output' : undefined)
   }
   const changePage = (v: Page) => {
     setPage(v)
@@ -206,7 +208,15 @@ function App() {
       return
     }
     const subset = flow.steps.filter(s => s.phase === next)
-    const s = subset.find(s => s.status !== 'done' && !blockers(flow, s).length) ?? subset[0]
+    const cards = taskGraph(flow)
+      .tasks.map(t => t.current)
+      .filter(n => n.phase === next)
+    const pool = cards.length ? cards : subset
+    const s =
+      pool.find(s => s.status === 'running') ??
+      pool.find(s => s.status !== 'done' && !blockers(flow, s).length) ??
+      pool.find(s => s.status !== 'done') ??
+      pool[0]
     setWide(false)
     if (s) select(s.id)
     else setPanel(false)
@@ -247,7 +257,7 @@ function App() {
     setId(next.id)
     setPanel(!!next.id)
     setWide(false)
-    setTab(startTab(next.kind, next.status))
+    setTab(next.merge ? 'output' : next.ticket ? 'task' : startTab(next.kind, next.status))
     setRun(undefined)
   }
   async function exportDoc(id?: string, history = false) {

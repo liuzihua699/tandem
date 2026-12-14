@@ -320,7 +320,7 @@ export function SettingsPanel({ tab, initial }: { tab?: Tab; initial?: Agent }) 
               </div>
               <hr />
               <h3>
-                本机数据　<small>Tandem 1.3.0</small>
+                本机数据　<small>Tandem 1.6.0</small>
               </h3>
               <p className="hint">
                 工作台在本机保存资料、对话和运行输入，未额外加密。请求由所选 CLI
