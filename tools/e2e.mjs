@@ -1,3 +1,4 @@
+import { seedWorkflows } from './fixtures/workflows.mjs'
 import { captureHidden, enterProject } from './desktop.mjs'
 import { _electron as electron } from 'playwright'
 import { mkdirSync, existsSync } from 'node:fs'
@@ -8,7 +9,8 @@ mkdirSync(artifacts, { recursive: true })
 const exe = process.argv[2]
 const profile = path.resolve('.local', 'e2e-' + Date.now())
 const options = exe ? { executablePath: path.resolve(exe), args: [] } : { args: ['.'] }
-const env = { ...process.env, TANDEM_DATA_DIR: profile, TANDEM_TEST_HIDDEN: '1' }
+const env = { ...process.env, TANDEM_DATA_DIR: profile, TANDEM_TEST_HIDDEN: '1', TANDEM_TEST_FIXTURES: '1' }
+seedWorkflows(profile)
 delete env.ELECTRON_RUN_AS_NODE
 const errors = []
 const launch = async () => electron.launch({ ...options, env, timeout: 35000 })

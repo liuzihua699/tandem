@@ -23,7 +23,7 @@ import {
 import { maxStages, names, roles, roleNames } from '../shared/types'
 import type { Blueprint, TemplateInfo } from '../shared/types'
 import { stagesOf, taskPhaseOf } from '../shared/workflow'
-import { blankId, defaultId } from '../shared/templates'
+import { blankId, defaultId, capture } from '../shared/templates'
 import { STEP, api, cn, Button, Empty, IconButton, Modal, Select, useStudio, when } from './ui'
 
 export function TemplatePicker({ value, change }: { value: string; change: (t: TemplateInfo) => void }) {
@@ -103,11 +103,6 @@ export function Templates({ initial }: { initial?: string }) {
       disposed = true
     }
   }, [item.id, item.updated])
-  async function edit() {
-    const result = await api<string>({ cmd: 'draft', template: item.id })
-    await sync(result, true)
-    toast('已创建编排草稿。演练不调用真实模型，修改后可保存为模板。')
-  }
   async function remove() {
     if (
       !(await confirm({
@@ -174,9 +169,9 @@ export function Templates({ initial }: { initial?: string }) {
             导出模板
           </Button>
           <span className="grow" />
-          <Button onClick={edit}>
+          <Button disabled={!graph} onClick={() => graph && open({ name: 'designer', id: item.id, graph })}>
             <PenLine size={15} />
-            在画布编辑副本
+            编辑编排
           </Button>
           <Button className="primary" onClick={() => open({ name: 'new', template: item.id })}>
             使用此模板
@@ -304,10 +299,10 @@ export function Templates({ initial }: { initial?: string }) {
   )
 }
 export function SaveTemplate({ id }: { id?: string }) {
-  const { flow: w, templates, sync, confirm, open, toast } = useStudio()
+  const { flow: w, surface, templates, sync, confirm, open, toast } = useStudio()
   const [target, setTarget] = useState(id || '')
   const selected = templates.find(t => t.id === target)
-  const [name, set] = useState((selected?.name || w.name.replace(/ · 编排草稿$/, '')).slice(0, 90))
+  const [name, set] = useState((selected?.name || w.name).slice(0, 90))
   const [desc, describe] = useState(selected?.description || '')
   const [busy, wait] = useState(false)
   async function save() {
@@ -322,13 +317,11 @@ export function SaveTemplate({ id }: { id?: string }) {
       return
     wait(true)
     try {
-      const key = await api<string>({
-        cmd: 'saveTemplate',
-        flow: w.id,
-        id: target || undefined,
-        name,
-        description: desc,
-      })
+      const key = await api<string>(
+        surface === 'designer'
+          ? { cmd: 'saveBlueprint', graph: capture(w, name, desc), id: target || undefined }
+          : { cmd: 'saveTemplate', flow: w.id, id: target || undefined, name, description: desc },
+      )
       await sync()
       open({ name: 'templates', id: key })
       toast('已保存模板「' + name.trim() + '」')

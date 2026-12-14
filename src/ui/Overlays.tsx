@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { ArrowRight, BookOpen, Search, FileText, Terminal, Clock3, SearchX } from 'lucide-react'
 import { names } from '../shared/types'
+import { TemplateEditor } from './TemplateEditor'
 import { Templates, SaveTemplate, Stages } from './Templates'
 import { Handoff, Resources } from './Collaboration'
 import { ownsRun, stagesOf } from '../shared/workflow'
@@ -21,6 +22,12 @@ export function Overlays({ mode }: { mode: Overlay }) {
       return <DocumentPicker confirmId={mode.confirmId} />
     case 'new':
       return <NewFlow template={mode.template} />
+    case 'designer':
+      return (
+        <TemplateEditor id={mode.id} graph={mode.graph}>
+          {child => <Overlays key={child.name} mode={child} />}
+        </TemplateEditor>
+      )
     case 'templates':
       return <Templates initial={mode.id} />
     case 'saveTemplate':
@@ -82,7 +89,7 @@ function Find() {
   if (surface !== 'flow') {
     const hits = [...summaries, ...chats]
       .filter(i => find(i.name + ' ' + i.root))
-      .sort((a, b) => Number(a.demo) - Number(b.demo) || b.updated - a.updated)
+      .sort((a, b) => b.updated - a.updated)
     return (
       <Modal title="搜索工作台" icon={Search} onClose={close}>
         <div className="form">
@@ -99,7 +106,7 @@ function Find() {
             {hits.map(i => (
               <button key={i.id} className="ref-row" onClick={() => sync(i.id, true)}>
                 <span className="ellipsis grow">{i.name}</span>
-                <small>{i.chat ? '对话' : i.demo ? '演练' : i.stage}</small>
+                <small>{i.chat ? '对话' : i.stage}</small>
               </button>
             ))}
             {!hits.length && <p className="hint">没有匹配结果</p>}
@@ -244,7 +251,7 @@ function Help() {
       onClose={() => open(null)}
       footer={
         <>
-          <Button onClick={() => open({ name: 'projects' })}>切换需求或演练</Button>
+          <Button onClick={() => open({ name: 'projects' })}>切换需求</Button>
           <Button className="primary" onClick={() => open({ name: 'new' })}>
             新建需求
             <ArrowRight size={14} />
@@ -269,6 +276,10 @@ function Help() {
           设定角色、指令和运行环境。「设置 → Agent 沙箱」提供独立安装、技能选择和 Codex MCP
           配置。沙箱使用当前账户运行。「新对话」可直接和 Agent 或 Bot 沟通，不会推进需求。
         </p>
+        <h3>归档与恢复</h3>
+        <p>
+          在侧栏将鼠标移到需求或对话上，点击归档图标。归档保留资料、产出、对话和运行记录。到左下角「归档」搜索并预览，点「恢复并打开」即可继续。恢复时需要重新授权工程写入。
+        </p>
         <h3>阶段交付与协作</h3>
         <p>
           连线可设为只控制先后、传递产出或包含对话。「产出」的小飞机会把最新已确认版本作为资料交给指定阶段或其他需求。通过「协作」手动向另一个节点的
@@ -283,7 +294,7 @@ function Help() {
           <kbd>Ctrl N</kbd>新建 <kbd>Ctrl K</kbd>搜索 <kbd>Ctrl B</kbd>收起侧栏 <kbd>Esc</kbd>关闭面板
         </div>
         <p className="hint">
-          演练使用固定内容，不会请求模型。真实工作流通过已登录的 CLI 执行。只有模型和 CLI
+          工作流通过已登录的 CLI 执行。只有模型和 CLI
           公开的事件才会出现在动向中。运行记录可能包含敏感信息，请谨慎导出。
         </p>
       </div>

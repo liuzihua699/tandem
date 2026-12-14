@@ -794,13 +794,17 @@ function Dock({
   )
 }
 export function Canvas() {
-  const { flow, phase, focus } = useStudio()
+  const { flow, phase, focus, surface } = useStudio()
   const [chosen, show] = useState(flow.demoScenario === 'parallel')
   const taskView = !!flow.tickets.length && chosen && (phase === 'all' || phase === taskPhaseOf(flow))
   return (
     <>
-      <Toolbar />
-      <TaskStrip map={taskView} toggle={show} />
+      {surface !== 'designer' && (
+        <>
+          <Toolbar />
+          <TaskStrip map={taskView} toggle={show} />
+        </>
+      )}
       <ReactFlowProvider key={flow.id + phase + taskView}>
         {taskView ? (
           <TaskMap

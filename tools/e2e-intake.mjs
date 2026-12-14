@@ -144,6 +144,7 @@ try {
     return value
   }
   const approve = (id, text) => update({ type: 'approve', id, text })
+  await p.locator('.toast').waitFor({ state: 'hidden' })
   await shot('61-repositories')
   await approve('meeting', '重复消息不再重新调用支付渠道。')
   const first = await Promise.all([run('read'), run('repository')])

@@ -1038,3 +1038,27 @@
 .role-line input {
   font-size: 12px;
 }
+
+.template-editor {
+  width: min(1320px, 93vw);
+  height: min(930px, 92vh);
+}
+.template-editor > .modal-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  user-select: none;
+  overflow: hidden;
+}
+.template-editor .stage-line {
+  border-top: 0;
+}
+.template-editor .blank-stage {
+  overflow: auto;
+}
+@media (max-height: 720px) {
+  .template-editor > header,
+  .template-editor > footer {
+    padding-block: 11px;
+  }
+}

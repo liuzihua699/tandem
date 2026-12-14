@@ -2,7 +2,9 @@ import { Component, useState, useEffect, useCallback, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AlertTriangle, CheckCircle2, RefreshCcw } from 'lucide-react'
 import type { Snapshot, Workflow, Action, ChatInput } from '../shared/types'
-import { isWrite, node, blockers, stagesOf } from '../shared/workflow'
+import { isWrite, node, blockers, stagesOf, createFlow } from '../shared/workflow'
+import { blank } from '../shared/templates'
+import { ArchiveView } from './Archive'
 import { Studio, api, Button, cn, Modal, nextStep } from './ui'
 import type { Tab, Page, PhaseFilter, Overlay, Confirmation, State } from './ui'
 import { Titlebar, Sidebar, ProjectNav, StagesNav } from './Shell'
@@ -22,7 +24,11 @@ import './workspace.css'
 import './bots.css'
 import './intake.css'
 import './pickers.css'
+import './archive.css'
 
+// Shared UI context for an empty workspace. The main process never stores or runs this view.
+const emptyView = { ...createFlow({ name: '', root: '', goal: '' }, blank()), id: '' }
+type NoticeBar = { text: string; error: boolean; undo?: () => Promise<void> }
 function App() {
   const [snap, setSnap] = useState<Snapshot>()
   const [surface, setSurface] = useState<State['surface']>('home')
@@ -38,16 +44,23 @@ function App() {
   const [collapsed, setCollapsed] = useState(false)
   const [overlay, open] = useState<Overlay | null>(null)
   const [setup, showSetup] = useState<Extract<Overlay, { name: 'settings' }> | null>(null)
-  const [flash, setFlash] = useState<{ text: string; error: boolean }>()
+  const [flash, setFlash] = useState<NoticeBar>()
   const [confirmation, setConfirm] = useState<Confirmation & { finish: (ok: boolean) => void }>()
+  const archiveSearch = useRef<HTMLInputElement>(null)
+  const search = useCallback(() => {
+    if (archiveSearch.current) {
+      archiveSearch.current.focus()
+      archiveSearch.current.select()
+    } else open({ name: 'search' })
+  }, [])
   const toastTimer = useRef<number>(0)
   const current = useRef<string>('')
   const picking = useRef(false)
   const seq = useRef(0)
-  const notify = useCallback((text: string, error = false) => {
-    setFlash({ text, error })
+  const notify = useCallback((text: string, error = false, undo?: NoticeBar['undo']) => {
+    setFlash({ text, error, undo })
     clearTimeout(toastTimer.current)
-    toastTimer.current = window.setTimeout(() => setFlash(undefined), error ? 6600 : 2900)
+    toastTimer.current = window.setTimeout(() => setFlash(undefined), error || undo ? 6600 : 2900)
   }, [])
   const confirm = useCallback(
     (c: Confirmation) =>
@@ -74,9 +87,14 @@ function App() {
       background: !pick && !!current.current,
     })
     if (seq.current !== num) return
-    if (picking.current || !current.current) {
-      if (picking.current) setSurface(data.flow.chat ? 'chat' : 'flow')
-      picking.current = false
+    if (picking.current) {
+      setSurface(!data.flow ? 'home' : data.flow.chat ? 'chat' : 'flow')
+      showSetup(null)
+      open(null)
+    } else if (!data.flow) {
+      setSurface(s => (s === 'flow' || s === 'chat' ? 'home' : s))
+    }
+    if (data.flow && (picking.current || current.current !== data.flow.id)) {
       const next = nextStep(data.flow)
       setPhase(next.phase)
       setId(next.id)
@@ -85,10 +103,9 @@ function App() {
       setRun(undefined)
       setPage('canvas')
       setWide(false)
-      showSetup(null)
-      open(null)
     }
-    current.current = data.flow.id
+    picking.current = false
+    current.current = data.flow?.id ?? ''
     setSnap(data)
   }, [])
   useEffect(() => {
@@ -125,7 +142,7 @@ function App() {
       if (overlay || confirmation) return
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
-        open({ name: 'search' })
+        search()
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
         e.preventDefault()
@@ -142,7 +159,7 @@ function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [overlay, confirmation, wide])
+  }, [overlay, confirmation, wide, search])
   if (!snap)
     return (
       <div className="loading">
@@ -157,7 +174,7 @@ function App() {
         )}
       </div>
     )
-  const flow = snap.flow
+  const flow = snap.flow ?? emptyView
   const phase = phaseState === 'all' || stagesOf(flow)[phaseState] ? phaseState : 0
   const selected = flow.steps.find(s => s.id === selectedId) ?? nextStep(flow)
   const select = (id: string, t?: Tab, r?: string) => {
@@ -235,9 +252,30 @@ function App() {
     const saved = await api<string | null>({ cmd: 'export', flow: flow.id, id, history })
     if (saved) notify('已导出到 ' + saved)
   }
+  async function restore(id: string, navigate = true) {
+    await api({ cmd: 'restore', flow: id })
+    if (navigate) await sync(id, true)
+    else await sync()
+    notify('已恢复到工作台')
+  }
   const value: State = {
     ...snap,
+    flow,
     surface,
+    showArchive: () => {
+      showSetup(null)
+      open(null)
+      setWide(false)
+      setSurface('archive')
+    },
+    archive: async id => {
+      const item = [...snap.summaries, ...snap.chats].find(i => i.id === id)
+      if (!item) return
+      await api({ cmd: 'archive', flow: id })
+      await sync()
+      notify('已归档「' + item.name + '」', false, () => restore(id, false))
+    },
+    restore,
     home: () => {
       showSetup(null)
       open(null)
@@ -265,7 +303,7 @@ function App() {
       if (
         next?.name === 'settings' &&
         overlay &&
-        ['assign', 'add', 'edit', 'plan', 'new', 'project'].includes(overlay.name)
+        ['assign', 'add', 'edit', 'plan', 'new', 'project', 'designer'].includes(overlay.name)
       ) {
         showSetup(next)
         return
@@ -302,11 +340,13 @@ function App() {
           wide && showPanel && 'wide',
         )}
       >
-        <Titlebar collapsed={collapsed} toggle={() => setCollapsed(!collapsed)} />
+        <Titlebar onSearch={search} collapsed={collapsed} toggle={() => setCollapsed(!collapsed)} />
         <div className="body">
           <Sidebar collapsed={collapsed} />
           {surface === 'home' ? (
             <Workbench />
+          ) : surface === 'archive' ? (
+            <ArchiveView searchRef={archiveSearch} />
           ) : surface === 'compose' || surface === 'chat' ? (
             <DirectChat
               key={surface === 'compose' ? 'new-' + composeKey : flow.id}
@@ -360,7 +400,7 @@ function startTab(kind: string, status: string): Tab {
     ? 'output'
     : 'chat'
 }
-function Flash({ text, error, close }: { text: string; error: boolean; close: () => void }) {
+function Flash({ text, error, undo, close }: NoticeBar & { close: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     ref.current?.showPopover()
@@ -368,7 +408,12 @@ function Flash({ text, error, close }: { text: string; error: boolean; close: ()
   return (
     <div ref={ref} popover="manual" role="status" className={cn('toast', error && 'err')} onClick={close}>
       {error ? <AlertTriangle size={17} /> : <CheckCircle2 size={17} />}
-      <span>{text}</span>
+      <span className={undo ? 'ellipsis' : undefined}>{text}</span>
+      {undo && (
+        <button className="undo-archive" onClick={() => void undo()}>
+          撤销
+        </button>
+      )}
     </div>
   )
 }

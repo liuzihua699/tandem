@@ -37,6 +37,9 @@ async function withApp(path, fn) {
 // Snapshot exported by src/main/example.ts at v1.2.0 using a fresh in-memory Store.
 // Keep v1.2's executable closed; it does not have the no-window test hook.
 const legacy = JSON.parse(readFileSync(new URL('./fixtures/legacy-1.2.json', import.meta.url), 'utf8'))
+// The template for this historical snapshot was a sample. Exercise the real-demand migration path.
+legacy.flow.demo = false
+legacy.flow.root = data
 const path = resolve(data, 'studio.sqlite')
 const seed = new Store(path)
 for (const run of [...legacy.runs].reverse()) {
@@ -75,7 +78,7 @@ const tid = await withApp(upgraded, async (p, call, snap) => {
 await withApp(upgraded, async (p, call, snap) => {
   assert.equal(await p.getByPlaceholder('回复 AI，补充业务规则…').inputValue(), '跨版本草稿留存')
   assert.equal(snap.templates.length, 3)
-  const copy = await call('draft', { template: tid })
+  const copy = await call('new', { template: tid, data: { name: '升级后的需求', root: data, goal: '' } })
   const w = (await call('boot', { flow: copy })).flow
   assert.deepEqual(w.steps.find(s => s.id === 'ask').deps, ['read', 'meeting'])
   assert.equal(w.materials.length, 0)

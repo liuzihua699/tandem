@@ -75,7 +75,7 @@ test('跨工作流交接固定版本，不携带聊天、路径及写入授权�
   }
 })
 test('协作由另一个节点的执行器回应，不推进该节点或覆盖产物。回复不自动加入下一轮', async () => {
-  const db = new Store(':memory:'),
+  const db = new Store(':memory:', { fixtures: true }),
     e = new Engine(
       db,
       () => '',

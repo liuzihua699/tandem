@@ -183,7 +183,7 @@ test('独立会话隔离目录、材料、历史和需求列表，删除只影�
     assert.throws(() => engine.renameChat(w.id, 'oops'), /独立对话/)
     engine.renameChat(a.id, '我的对话')
     const snap = engine.snapshot(a.id)
-    assert.equal(snap.flow.name, '我的对话')
+    assert.equal(snap.flow?.name, '我的对话')
     assert.equal(snap.chats.length, 2)
     assert.deepEqual(
       snap.summaries.map(row => row.id),

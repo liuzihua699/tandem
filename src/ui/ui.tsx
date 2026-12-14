@@ -43,6 +43,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type {
   Action,
+  Blueprint,
   Agent,
   Desktop,
   Kind,
@@ -139,6 +140,7 @@ export type Page = 'delivery' | 'canvas' | 'documents' | 'runs' | 'outputs' | 'l
 export type Tab = 'collab' | 'chat' | 'events' | 'context' | 'output'
 export type PhaseFilter = Phase | 'all'
 export type Overlay =
+  | { name: 'designer'; id: string; graph: Blueprint }
   | { name: 'new'; template?: string }
   | { name: 'documents'; confirmId?: string }
   | { name: 'settings'; tab?: 'agents' | 'desktop' | 'profiles' | 'bots' | 'sandboxes'; agent?: Agent }
@@ -169,7 +171,11 @@ export type Overlay =
     }
 export type Confirmation = { title: string; body: string; ok?: string; danger?: boolean }
 export type State = Snapshot & {
-  surface: 'home' | 'flow' | 'chat' | 'compose'
+  flow: Workflow
+  surface: 'home' | 'flow' | 'chat' | 'compose' | 'archive' | 'designer'
+  showArchive: () => void
+  archive: (id: string) => Promise<void>
+  restore: (id: string, navigate?: boolean) => Promise<void>
   home: () => void
   newChat: (value?: ChatInput) => void
   selected: Step

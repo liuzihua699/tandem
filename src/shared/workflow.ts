@@ -140,6 +140,7 @@ export const summary = (w: Workflow): Summary => {
   const { state, current } = workState(w)
   return {
     state,
+    archivedAt: w.archivedAt,
     chat: !!w.chat,
     stage: current ? stagesOf(w)[current.phase] : undefined,
     current: current?.title,

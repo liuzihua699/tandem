@@ -556,7 +556,7 @@
 .quick-bots button > svg:last-child {
   color: var(--sub);
 }
-.recents > button {
+.recent-row > button:first-child {
   width: 100%;
   justify-content: space-between;
   text-align: left;

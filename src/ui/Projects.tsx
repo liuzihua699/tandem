@@ -11,8 +11,6 @@ import {
   Boxes,
   ArrowRight,
   Download,
-  FlaskConical,
-  GitFork,
   FilePlus2,
   ShieldCheck,
 } from 'lucide-react'
@@ -21,29 +19,6 @@ import { TemplatePicker } from './Templates'
 import { inputDependents, stagesOf } from '../shared/workflow'
 import { Button, IconButton, Modal, Select, CopyButton, cn, useStudio, api, when, chars } from './ui'
 import { Upload, total, ExtraRoots, RepositoryPath, sourceTitle } from './Intake'
-function ParallelExample({ disabled = false }: { disabled?: boolean }) {
-  const { sync, toast } = useStudio()
-  const [busy, setBusy] = useState(false)
-  return (
-    <Button
-      className="subtle"
-      disabled={busy || disabled}
-      title="从已签署的示例 Spec 开始，在本地模拟接口和表结构并行开发，不会修改文件"
-      onClick={async () => {
-        setBusy(true)
-        try {
-          await sync(await api<string>({ cmd: 'example', scenario: 'parallel' }), true)
-          toast('已从示例 Spec 拆出 3 项任务。点击「运行流程」模拟并行实施与审查退回。')
-        } finally {
-          setBusy(false)
-        }
-      }}
-    >
-      <GitFork size={15} />
-      并行交付演练
-    </Button>
-  )
-}
 export function NewFlow({ template }: { template?: string }) {
   const { open, sync, toast, templates, defaultTemplate } = useStudio()
   const [preset, choose] = useState(template || defaultTemplate)
@@ -180,11 +155,6 @@ export function Projects() {
       onClose={() => open(null)}
       footer={
         <>
-          <Button className="subtle" onClick={async () => sync(await api<string>({ cmd: 'example' }), true)}>
-            <FlaskConical size={15} />
-            新建演练
-          </Button>
-          <ParallelExample />
           <span className="grow" />
           <Button className="primary" onClick={() => open({ name: 'new' })}>
             <Plus size={15} />
@@ -199,13 +169,13 @@ export function Projects() {
           {list.map(s => (
             <div className={cn('item-line', s.id === w.id && 'current')} key={s.id}>
               <button onClick={() => sync(s.id, true)}>
-                <span className={cn('glyph', s.demo ? 'violet' : 'blue')}>
-                  {s.demo ? <FlaskConical size={17} /> : <Folder size={17} />}
+                <span className="glyph blue">
+                  <Folder size={17} />
                 </span>
                 <span className="item-name">
                   <b className="ellipsis">{s.name}</b>
                   <small className="ellipsis">
-                    {s.root || '本地演练'} · {when(s.updated)}
+                    {s.root} · {when(s.updated)}
                   </small>
                 </span>
                 {s.running > 0 && <span className="badge blue">{s.running} 运行中</span>}
@@ -319,43 +289,34 @@ export function Project() {
           />
         </label>
 
-        {w.demo ? (
-          <div className="probe-result green">
-            <FlaskConical size={16} />
-            演练不调用真实模型。执行器配置可随模板保存，用于后续的真实工作流。
+        <div className="field">
+          <b>项目目录</b>
+          <div className="row">
+            <code className="grow path">{w.root}</code>
+            <IconButton
+              title="打开项目目录"
+              onClick={() => api({ cmd: 'open', what: 'project', flow: w.id })}
+            >
+              <FolderOpen />
+            </IconButton>
           </div>
-        ) : (
-          <>
-            <div className="field">
-              <b>项目目录</b>
-              <div className="row">
-                <code className="grow path">{w.root}</code>
-                <IconButton
-                  title="打开项目目录"
-                  onClick={() => api({ cmd: 'open', what: 'project', flow: w.id })}
-                >
-                  <FolderOpen />
-                </IconButton>
-              </div>
-            </div>
-            <ExtraRoots paths={data.repositories} update={repositories => set({ ...data, repositories })} />
-            <div className="row">
-              <ShieldCheck size={16} />
-              <span className="grow">
-                {w.writeAllowed ? '已授权本次应用运行期间写入' : '开发节点尚未授权写入'}
-              </span>
-              {w.writeAllowed && (
-                <Button
-                  className="small"
-                  disabled={w.steps.some(s => s.status === 'running')}
-                  onClick={() => act({ type: 'write', allow: false })}
-                >
-                  撤销授权
-                </Button>
-              )}
-            </div>
-          </>
-        )}
+        </div>
+        <ExtraRoots paths={data.repositories} update={repositories => set({ ...data, repositories })} />
+        <div className="row">
+          <ShieldCheck size={16} />
+          <span className="grow">
+            {w.writeAllowed ? '已授权本次应用运行期间写入' : '开发节点尚未授权写入'}
+          </span>
+          {w.writeAllowed && (
+            <Button
+              className="small"
+              disabled={w.steps.some(s => s.status === 'running')}
+              onClick={() => act({ type: 'write', allow: false })}
+            >
+              撤销授权
+            </Button>
+          )}
+        </div>
         <hr />
         <div className="row">
           <Button onClick={() => exportDoc()}>

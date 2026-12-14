@@ -1,3 +1,4 @@
+import { seedWorkflows } from './fixtures/workflows.mjs'
 import { captureHidden, enterProject } from './desktop.mjs'
 import { _electron as electron } from 'playwright'
 import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
@@ -7,7 +8,8 @@ const exe = process.argv[2]
 mkdirSync('.local', { recursive: true })
 mkdirSync('artifacts', { recursive: true })
 const profile = mkdtempSync(resolve('.local', 'tandem-design-'))
-const env = { ...process.env, TANDEM_DATA_DIR: profile, TANDEM_TEST_HIDDEN: '1' }
+const env = { ...process.env, TANDEM_DATA_DIR: profile, TANDEM_TEST_HIDDEN: '1', TANDEM_TEST_FIXTURES: '1' }
+const { parallel, empty, copy } = seedWorkflows(profile, true)
 delete env.ELECTRON_RUN_AS_NODE
 const launch = () =>
   electron.launch({
@@ -81,10 +83,7 @@ try {
   await shot('30-new')
   assert.equal(await button('仅编排草稿').count(), 0)
   await click('取消', p.locator('dialog'))
-  await p.locator('[title="工作台设置"]').click()
-  await click('流程编排', p.locator('.choice-list'))
-  await p.locator('.choice').filter({ hasText: '空白画布' }).click()
-  await click('在画布编辑副本')
+  await p.locator('[data-project="' + empty + '"]').click()
   await p.locator('.blank-stage').waitFor()
   assert.equal((await flow()).steps.length, 0)
   assert.ok(!/NaN/.test(await p.locator('body').innerText()))
@@ -189,10 +188,7 @@ try {
   assert.match(await invoke('prompt', { flow: other.id, id: a, text: '' }), /已验证，建议继续/)
   assert.doesNotMatch(await invoke('prompt', { flow: other.id, id: b, text: '' }), /已验证，建议继续/)
   await invoke('boot', { flow: source.id })
-  await p.locator('[title="工作台设置"]').click()
-  await click('流程编排', p.locator('.choice-list'))
-  await p.locator('.choice').filter({ hasText: '四步开发法' }).click()
-  await click('在画布编辑副本')
+  await p.locator('[data-project="' + copy + '"]').click()
   await p.locator('[data-id="meeting"]').waitFor()
   await p.locator('[data-id="meeting"]').dblclick()
   await click('移除节点')
@@ -213,7 +209,6 @@ try {
   assert.equal(await p.locator('dialog').getByText('并行交付演练').count(), 0)
   assert.equal(await p.locator('dialog').getByText('仅编排草稿').count(), 0)
   await click('取消', p.locator('dialog'))
-  const parallel = await invoke('example', { scenario: 'parallel' })
   await p.reload()
   await enterProject(p, parallel)
   await p.locator('.task-node').first().waitFor()
@@ -247,7 +242,7 @@ try {
   assert.deepEqual(errors, [])
   console.log('PASS · parallel delivery practice, review, merge, verification and acceptance')
   console.log(
-    'PASS · custom design, scoped handoff, draft, template JSON and defaults, persistence, consultations, independent preset edits',
+    'PASS · custom design, scoped handoff, template JSON and defaults, persistence, consultations, independent preset edits',
   )
 } catch (e) {
   console.error(errors, (await p.locator('body').innerText()).slice(-680))

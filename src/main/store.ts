@@ -20,19 +20,21 @@ const interrupted = '上次退出时仍在运行，实际结果未知。请先�
 const decode = <T>(s: unknown): T => JSON.parse(String(s))
 export class Store {
   private db: DatabaseSync
-  constructor(path: string) {
+  private readonly fixtures: boolean
+  constructor(path: string, options: { fixtures?: boolean } = {}) {
+    this.fixtures = !!options.fixtures
     this.db = new DatabaseSync(path)
-    // Back up a legacy WAL together with its database before changing the summary format.
+    // Older clients cannot hide archived items. Back up the previous database and its WAL together.
     const version = Number(this.db.prepare('PRAGMA user_version').get()?.user_version || 0)
-    if (version > 3) throw Error('本机数据来自更新版本的 Tandem，请使用新版打开。')
+    if (version > 4) throw Error('本机数据来自更新版本的 Tandem，请使用新版打开。')
     if (
       path !== ':memory:' &&
       this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='flows'").get() &&
-      version < 3
+      version < 4
     ) {
       const backups = join(dirname(path), 'backups')
       mkdirSync(backups, { recursive: true })
-      this.db.prepare('VACUUM INTO ?').run(join(backups, 'studio-before-1.3-' + Date.now() + '.sqlite'))
+      this.db.prepare('VACUUM INTO ?').run(join(backups, 'studio-before-1.4-' + Date.now() + '.sqlite'))
     }
     this.db.exec(`
       PRAGMA journal_mode=WAL;
@@ -47,24 +49,28 @@ export class Store {
       CREATE INDEX IF NOT EXISTS run_lookup ON runs(flow,started);
       CREATE INDEX IF NOT EXISTS trace_lookup ON traces(run,num);
     `)
-    if (version < 3)
+    if (version < 4)
       this.atomic(() => {
-        const settings = this.settings
-        if (this.option('settings'))
-          this.settings = { ...settings, bots: settings.bots.map(b => resolvedBot(settings, b)) }
-        for (const row of this.db.prepare('SELECT data FROM flows').all()) {
-          const flow = decode<Workflow>(row.data)
-          for (const s of flow.steps) {
-            if (flow.chat || isManual(s)) {
-              if (!s.merge) s.agent = s.bot?.agent ?? s.agent ?? flow.agent ?? settings.defaultAgent
-            } else bindNode(s, settings, s, flow.agent)
+        if (version < 3) {
+          const settings = this.settings
+          if (this.option('settings'))
+            this.settings = { ...settings, bots: settings.bots.map(b => resolvedBot(settings, b)) }
+          for (const row of this.db.prepare('SELECT data FROM flows').all()) {
+            const flow = decode<Workflow>(row.data)
+            for (const s of flow.steps) {
+              if (flow.chat || isManual(s)) {
+                if (!s.merge) s.agent = s.bot?.agent ?? s.agent ?? flow.agent ?? settings.defaultAgent
+              } else bindNode(s, settings, s, flow.agent)
+            }
+            delete flow.agent
+            this.save(flow)
           }
-          delete flow.agent
-          this.save(flow)
         }
-        this.db.exec('PRAGMA user_version=3')
+        this.db.exec('PRAGMA user_version=4')
       })
     for (const info of this.list()) {
+      // Archived work has no running jobs or active permissions to reset at startup.
+      if (info.archivedAt) continue
       const w = this.get(info.id)
       if (!w.writeAllowed && !w.auto && !info.running) continue
       w.writeAllowed = false
@@ -174,11 +180,18 @@ export class Store {
       .prepare('SELECT summary FROM flows ORDER BY updated DESC')
       .all()
       .map(r => decode<Summary>(r.summary))
+      .filter(item => this.fixtures || !item.demo)
   }
   get(id: string): Workflow {
     const raw = this.db.prepare('SELECT data FROM flows WHERE id=?').get(id)
     if (!raw) throw Error('工作流不存在')
     return decode(raw.data)
+  }
+  active(id: string): Workflow {
+    const w = this.get(id)
+    if (w.demo && !this.fixtures) throw Error('旧版演练和编排草稿已停用')
+    if (w.archivedAt) throw Error('已归档，请先恢复再操作')
+    return w
   }
   save(w: Workflow) {
     this.db
@@ -188,7 +201,7 @@ export class Store {
       .run(w.id, w.updated, JSON.stringify(summary(w)), JSON.stringify(w))
   }
   delete(id: string) {
-    if (summary(this.get(id)).running) throw Error('请先停止这个流程的运行任务')
+    if (summary(this.active(id)).running) throw Error('请先停止这个流程的运行任务')
     this.db.prepare('DELETE FROM flows WHERE id=?').run(id)
   }
   transfer(source: Workflow, destination: Workflow) {

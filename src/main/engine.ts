@@ -19,6 +19,7 @@ import {
   output,
   notice,
   step,
+  summary,
   finishMerge,
   blockers,
   workspaceOf,
@@ -47,7 +48,7 @@ import type {
   ChatInput,
   Source,
 } from '../shared/types.ts'
-import { example, demoJob } from './example.ts'
+import { demoJob } from './example.ts'
 import { probe } from './agents/probe.ts'
 import { cliArgs, launch, makeCommand } from './agents/process.ts'
 import { cleanLog } from './agents/stream.ts'
@@ -107,32 +108,53 @@ export class Engine {
   private refresh(flow?: string) {
     this.notify({ kind: 'refresh', flow })
   }
-  sample(scenario?: 'parallel') {
-    const w = example(this.db, this.load, scenario)
-    this.db.last = w.id
-    return w
-  }
   snapshot(id?: string, remember = true): Snapshot {
-    let ids = this.db.list()
-    if (!ids.length) {
-      this.sample()
-      ids = this.db.list()
-    }
-    const key = id || ids.find(r => r.id === this.db.last)?.id || ids[0].id
-    if (remember && this.db.last !== key) this.db.last = key
+    const items = this.db.list()
+    const ids = items.filter(i => !i.archivedAt)
+    const archives = items.filter(i => i.archivedAt).sort((a, b) => b.archivedAt! - a.archivedAt!)
+    const last = this.db.last
+    const key = id ? ids.find(r => r.id === id)?.id : (ids.find(r => r.id === last)?.id ?? ids[0]?.id)
+    if (remember && key && last !== key) this.db.last = key
     return {
-      flow: this.db.get(key),
+      flow: key ? this.db.active(key) : undefined,
       templates: [
         ...[defaultId, blankId].map(id => templateInfo(id, this.db.template(id))),
         ...this.db.templates(),
       ],
       defaultTemplate: this.db.defaultTemplate,
+      archives,
       summaries: ids.filter(i => !i.chat),
       chats: ids.filter(i => i.chat),
       settings: this.db.settings,
       probes: this.probes,
-      runs: this.db.runs(key),
+      runs: key ? this.db.runs(key) : [],
     }
+  }
+  archive(id: string) {
+    this.editable(id)
+    const w = this.db.get(id)
+    if (w.demo) throw Error('仅可归档需求和对话')
+    if (w.archivedAt) return
+    if (summary(w).running || Array.from(this.active.values()).some(task => task.flow === id))
+      throw Error('有任务正在运行，请等待结束或先停止再归档')
+    w.archivedAt = Date.now()
+    w.auto = false
+    w.writeAllowed = false
+    this.db.save(w)
+    this.queued.delete(id)
+    if (this.db.last === id) this.db.last = undefined
+    this.refresh()
+  }
+  readArchive(id: string) {
+    const w = this.db.get(id)
+    if (!w.archivedAt || w.demo) throw Error('这条记录不在归档中')
+    return w
+  }
+  restore(id: string) {
+    const w = this.readArchive(id)
+    delete w.archivedAt
+    this.db.save(w)
+    this.refresh()
   }
   chat(p: ChatInput) {
     const w = createFlow(
@@ -164,28 +186,12 @@ export class Engine {
     return w
   }
   renameChat(id: string, name: string) {
-    const w = this.db.get(id)
+    const w = this.db.active(id)
     if (!w.chat) throw Error('该项目不是独立对话')
     w.name = name
     w.updated = Date.now()
     this.db.save(w)
     this.refresh(id)
-  }
-  draft(id: string, name?: string) {
-    const graph = this.db.template(id)
-    const w = createFlow(
-      {
-        root: '',
-        name: name || graph.name + ' · 编排草稿',
-        goal: '',
-      },
-      graph,
-      this.db.settings,
-    )
-    w.demo = true
-    this.db.save(w)
-    this.db.last = w.id
-    return w
   }
   private repositoryPaths(paths?: string[]) {
     return paths?.map((path, i) => {
@@ -220,8 +226,8 @@ export class Engine {
   deliver(request: DeliveryRequest & { preview?: boolean; expected?: number }) {
     this.editable(request.flow)
     this.editable(request.target)
-    const source = this.db.get(request.flow)
-    const dest = request.flow === request.target ? source : this.db.get(request.target)
+    const source = this.db.active(request.flow)
+    const dest = request.flow === request.target ? source : this.db.active(request.target)
     const result = deliver(source, dest, request)
     if (!request.preview) {
       this.db.transfer(source, dest)
@@ -280,13 +286,13 @@ export class Engine {
     return this.spaces
   }
   spacePath(flow: string, id: string) {
-    const w = this.db.get(flow),
+    const w = this.db.active(flow),
       s = node(w, id)
     if (!s.space || w.demo) throw Error('没有可用的隔离区')
     return this.storage().path(s.space)
   }
   private pendingMerge(flow: string, id: string) {
-    const w = this.db.get(flow),
+    const w = this.db.active(flow),
       s = node(w, id)
     if (!s.merge || !s.space || s.status === 'done' || blockers(w, s).length)
       throw Error('尚未完成独立审查或已合入')
@@ -317,7 +323,7 @@ export class Engine {
     this.merging.set(flow, root)
     try {
       const files = w.demo ? [] : await this.storage().apply(w.root, space, digest)
-      const current = this.db.get(flow)
+      const current = this.db.active(flow)
       finishMerge(current, id, files)
       this.db.save(current)
       this.refresh(flow)
@@ -329,7 +335,7 @@ export class Engine {
   }
   change(flow: string, op: Action) {
     this.editable(flow)
-    const w = this.db.get(flow)
+    const w = this.db.active(flow)
     if (w.chat && op.type !== 'write' && op.type !== 'assign') throw Error('独立对话不使用工作流编排')
     if (
       op.type === 'project' &&
@@ -343,7 +349,7 @@ export class Engine {
     else this.queued.delete(flow)
     this.refresh(flow)
     this.tick()
-    return this.db.get(flow)
+    return this.db.active(flow)
   }
   private allowed(w: Workflow, s: Step) {
     const root = key(workspaceOf(w, s) || w.id)
@@ -365,7 +371,7 @@ export class Engine {
     for (const id of this.queued) {
       if (this.merging.has(id)) continue
       if (this.active.size >= count) break
-      const w = this.db.get(id)
+      const w = this.db.active(id)
       if (!w.auto) {
         this.queued.delete(id)
         continue
@@ -379,7 +385,7 @@ export class Engine {
         try {
           this.run(id, s.id, '')
         } catch (err) {
-          const current = this.db.get(id)
+          const current = this.db.active(id)
           const target = node(current, s.id)
           target.status = 'error'
           target.lastError = message(err)
@@ -401,7 +407,7 @@ export class Engine {
   consult(flow: string, id: string, to: string, question: string, attach: boolean) {
     if (this.closed) throw Error('窗口正在关闭')
     if (!question.trim() || to === id) throw Error('请填写问题，并选择其他节点')
-    const w = this.db.get(flow),
+    const w = this.db.active(flow),
       source = node(w, id),
       peer = node(w, to),
       settings = this.db.settings
@@ -495,7 +501,7 @@ export class Engine {
   run(flow: string, id: string, text: string) {
     if (this.closed) throw Error('窗口正在关闭')
     this.editable(flow)
-    const w = this.db.get(flow),
+    const w = this.db.active(flow),
       s = node(w, id),
       settings = this.db.settings
     if (s.merge) throw Error('请在产出中核对并合入')
@@ -689,7 +695,7 @@ export class Engine {
       }
     if (!this.active.has(r.id)) return
     this.active.delete(r.id)
-    const latest = this.db.get(w.id)
+    const latest = this.db.active(w.id)
     if (task.consulting) {
       const q = latest.exchanges?.find(item => item.id === r.id)
       if (q) {
@@ -719,7 +725,7 @@ export class Engine {
     this.tick()
   }
   stop(flow: string, id?: string, runId?: string) {
-    const w = this.db.get(flow)
+    const w = this.db.active(flow)
     w.auto = false
     this.queued.delete(flow)
     this.db.save(w)

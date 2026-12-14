@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { usePins, pin } from './pins'
+import { ArchiveAction } from './Archive'
 import {
   ArrowUpRight,
   CheckCheck,
@@ -51,12 +52,13 @@ function matches(s: Summary, f: (typeof filters)[number]) {
 }
 
 export function Workbench() {
-  const { summaries, chats, sync, open, newChat, settings, probes } = useStudio()
+  const { summaries, chats, archives, showArchive, sync, open, newChat, settings, probes } = useStudio()
+  const archivedJobs = archives.filter(item => !item.chat).length
   const [query, search] = useState('')
   const [filter, show] = useState<(typeof filters)[number]>('all')
   const pins = usePins()
   const [recent, sort] = useState(false)
-  const jobs = summaries.filter(s => !s.demo)
+  const jobs = summaries
   const available = agents.filter(a => probes[a]?.ok)
   const list = jobs
     .filter(
@@ -88,6 +90,8 @@ export function Workbench() {
                   <span /> {active} 条运行中
                   <span /> {pending ? pending + ' 条等你处理' : '暂无待办'}
                 </>
+              ) : archivedJobs ? (
+                '暂无活跃需求，可以新建需求或从归档恢复。'
               ) : (
                 '从第一条需求开始，或直接和 Agent 聊聊。'
               )}
@@ -194,6 +198,7 @@ export function Workbench() {
                       <small title={when(j.updated)}>{timeAgo(j.updated)}</small>
                       <ChevronRight size={15} />
                     </button>
+                    <ArchiveAction item={j} />
                     <IconButton
                       className={cn('pin-job', pins.includes(j.id) && 'active')}
                       title={pins.includes(j.id) ? '取消置顶' : '置顶需求'}
@@ -204,6 +209,14 @@ export function Workbench() {
                   </div>
                 )
               })}
+            </div>
+          ) : !jobs.length && archivedJobs ? (
+            <div className="first-job">
+              <h2>需求已全部归档</h2>
+              <p>归档中有 {archivedJobs} 条需求，可以随时查看资料、对话和产出。</p>
+              <Button onClick={showArchive}>
+                查看归档 <ArrowRight size={14} />
+              </Button>
             </div>
           ) : !jobs.length ? (
             <div className="first-job">
@@ -226,7 +239,6 @@ export function Workbench() {
                 <Button className="primary" onClick={() => open({ name: 'new' })}>
                   创建第一条需求 <ArrowRight size={14} />
                 </Button>
-                <Button onClick={() => open({ name: 'projects' })}>体验内置演练</Button>
               </div>
             </div>
           ) : (
@@ -293,10 +305,13 @@ export function Workbench() {
             </div>
             {chats.length ? (
               chats.slice(0, 4).map(c => (
-                <button key={c.id} onClick={() => sync(c.id, true)}>
-                  <span className="grow ellipsis">{c.name}</span>
-                  <small>{timeAgo(c.updated)}</small>
-                </button>
+                <div className="recent-row" key={c.id}>
+                  <button onClick={() => sync(c.id, true)}>
+                    <span className="grow ellipsis">{c.name}</span>
+                    <small>{timeAgo(c.updated)}</small>
+                  </button>
+                  <ArchiveAction item={c} />
+                </div>
               ))
             ) : (
               <p>这里会保留独立对话，与你的需求上下文分开。</p>

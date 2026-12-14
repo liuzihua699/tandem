@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { Store } from '../src/main/store.ts'
+import { example } from '../src/main/example.ts'
 import { Engine } from '../src/main/engine.ts'
 import { node, checklist, output } from '../src/shared/workflow.ts'
 import { parsePlan } from '../src/shared/tickets.ts'
@@ -13,9 +14,9 @@ async function idle(engine: Engine) {
   assert.equal(engine.busy, false)
 }
 test('完整演练从两轮对话、签署、任务拆分直到人工验收；每个自动步骤保留真实输入与结束事件', async () => {
-  const db = new Store(':memory:')
+  const db = new Store(':memory:', { fixtures: true })
   const e = new Engine(db, guide, () => {})
-  const flow = e.sample().id
+  const flow = example(db, guide).id
   const state = () => db.get(flow)
   const gate = (id: string) => e.change(flow, { type: 'approve', id })
   const run = (id: string, user = '') => e.run(flow, id, user)

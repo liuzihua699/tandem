@@ -129,7 +129,6 @@ export function Handoff({ step: s }: { step: Step }) {
                 <option key={t.id} value={t.id}>
                   {t.id === w.id ? '当前 · ' : ''}
                   {t.name}
-                  {t.demo ? '（演练）' : ''}
                 </option>
               ))}
             </Select>

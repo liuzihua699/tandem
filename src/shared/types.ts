@@ -421,6 +421,7 @@ const materialFields = {
 const materialsSchema = z.array(z.object(materialFields)).max(101)
 export type Source = z.infer<typeof materialsSchema>[number]
 export type Workflow = ProjectInput & {
+  archivedAt?: number
   chat?: { bound: boolean }
   id: string
   created: number
@@ -446,6 +447,7 @@ export type Workflow = ProjectInput & {
   writeAllowed: boolean
 }
 export type Summary = {
+  archivedAt?: number
   chat?: boolean
   stage?: string
   current?: string
@@ -567,8 +569,9 @@ export type RunInfo = {
 }
 export type Run = RunInfo & { prompt: string; events: Trace[] }
 export type Snapshot = {
+  archives: Summary[]
   chats: Summary[]
-  flow: Workflow
+  flow?: Workflow
   templates: TemplateInfo[]
   defaultTemplate: string
   summaries: Summary[]
@@ -615,7 +618,6 @@ export const requestSchema = z.discriminatedUnion('cmd', [
     materials: materialsSchema.optional(),
     template: id.optional(),
   }),
-  z.object({ cmd: z.literal('draft'), template: id, name: label.optional() }),
   z.object({
     cmd: z.literal('saveTemplate'),
     flow: id,
@@ -628,7 +630,10 @@ export const requestSchema = z.discriminatedUnion('cmd', [
   z.object({ cmd: z.literal('defaultTemplate'), id }),
   z.object({ cmd: z.literal('exportTemplate'), id }),
   z.object({ cmd: z.literal('importTemplate') }),
-  z.object({ cmd: z.literal('example'), scenario: z.literal('parallel').optional() }),
+  z.object({ cmd: z.literal('saveBlueprint'), graph: blueprintSchema, id: id.optional() }),
+  z.object({ cmd: z.literal('archive'), flow: id }),
+  z.object({ cmd: z.literal('readArchive'), flow: id }),
+  z.object({ cmd: z.literal('restore'), flow: id }),
   z.object({ cmd: z.literal('delete'), flow: id }),
   z.object({ cmd: z.literal('change'), flow: id, data: actionSchema }),
   z.object({ cmd: z.literal('run'), flow: id, id, text }),

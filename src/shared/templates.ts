@@ -137,7 +137,7 @@ function reusableNodes(w: Workflow) {
     })
 }
 export function capture(w: Workflow, name: string, description: string): Blueprint {
-  if (w.chat) throw Error('独立对话不能保存为流程编排。请打开一个需求或草稿。')
+  if (w.chat) throw Error('独立对话不能保存为流程编排。请打开一个需求。')
   return parseTemplate({
     format: 'tandem/v1',
     name,

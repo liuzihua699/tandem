@@ -81,7 +81,7 @@ async function handle(req: Request): Promise<unknown> {
       return (await engine.sandboxes.check(box)).probe
     }
     case 'exportDocuments': {
-      const w = db.get(req.flow)
+      const w = db.active(req.flow)
       const bytes = documentBundle(w)
       const target = await dialog.showSaveDialog(win, {
         title: '导出签署文档',
@@ -99,12 +99,14 @@ async function handle(req: Request): Promise<unknown> {
       return engine.chat(req.data).id
     case 'renameChat':
       return engine.renameChat(req.flow, req.name)
-    case 'example':
-      return engine.sample(req.scenario).id
+    case 'archive':
+      return engine.archive(req.flow)
+    case 'readArchive':
+      return engine.readArchive(req.flow)
+    case 'restore':
+      return engine.restore(req.flow)
     case 'new':
       return engine.create(req.data, req.materials, req.template).id
-    case 'draft':
-      return engine.draft(req.template, req.name).id
     case 'template':
       return db.template(req.id)
     case 'deleteTemplate':
@@ -112,8 +114,10 @@ async function handle(req: Request): Promise<unknown> {
     case 'defaultTemplate':
       db.defaultTemplate = req.id
       return
+    case 'saveBlueprint':
+      return db.saveTemplate(req.graph, req.id)
     case 'saveTemplate':
-      return db.saveTemplate(capture(db.get(req.flow), req.name, req.description), req.id)
+      return db.saveTemplate(capture(db.active(req.flow), req.name, req.description), req.id)
     case 'exportTemplate': {
       const graph = db.template(req.id)
       const pick = await dialog.showSaveDialog(win, {
@@ -178,7 +182,7 @@ async function handle(req: Request): Promise<unknown> {
     case 'stop':
       return engine.stop(req.flow, req.id, req.runId)
     case 'prompt': {
-      const flow = db.get(req.flow),
+      const flow = db.active(req.flow),
         s = node(flow, req.id)
       return compose(flow, s, req.text.trim() || defaultsFor[s.kind], skill, db.settings)
     }
@@ -194,7 +198,7 @@ async function handle(req: Request): Promise<unknown> {
       return shell.openExternal('https://nodejs.org/en/download')
     case 'configureAgent': {
       if (req.flow) {
-        const w = db.get(req.flow)
+        const w = db.active(req.flow)
         if (req.agent !== 'gemini' || w.demo || !w.root || (w.chat && !w.chat.bound))
           throw Error('请选择 Gemini CLI 和真实工程')
         return configureAgent(req.agent, req.value, w.root, true)
@@ -227,7 +231,7 @@ async function handle(req: Request): Promise<unknown> {
       return result.filePaths[0]
     }
     case 'export': {
-      const w = db.get(req.flow)
+      const w = db.active(req.flow)
       const s = req.id ? node(w, req.id) : undefined
       const suffix = req.history ? ' · 记录' : s ? ' · ' + s.title : ' · 交付'
       const filename = (w.name + suffix).replace(/[\\/:*?"<>|]/g, '_') + '.md'
@@ -243,8 +247,8 @@ async function handle(req: Request): Promise<unknown> {
     }
     case 'open': {
       const dest =
-        req.what === 'data' ? data : req.what === 'project' && req.flow ? db.get(req.flow).root : ''
-      if (!dest) throw Error('演练没有绑定本地目录')
+        req.what === 'data' ? data : req.what === 'project' && req.flow ? db.active(req.flow).root : ''
+      if (!dest) throw Error('当前没有可打开的项目目录')
       const { statSync } = await import('node:fs')
       if (!statSync(dest).isDirectory()) throw Error('目录不可用')
       const error = await shell.openPath(dest)
@@ -366,7 +370,9 @@ else {
         callback(false),
       )
       session.defaultSession.setPermissionCheckHandler(() => false)
-      db = new Store(join(data, 'studio.sqlite'))
+      db = new Store(join(data, 'studio.sqlite'), {
+        fixtures: hidden && process.env.TANDEM_TEST_FIXTURES === '1',
+      })
       engine = new Engine(
         db,
         skill,

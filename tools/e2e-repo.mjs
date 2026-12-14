@@ -83,8 +83,7 @@ try {
   }
   const approve = (key, text) => act({ type: 'approve', id: key, text })
   const click = async label => p.getByRole('button', { name: label, exact: true }).first().click()
-  await enterProject(p)
-  await p.locator('[data-id="ask"]').first().waitFor()
+  await p.locator('.workbench').waitFor()
   await invoke('saveSettings', { value: config })
   await wait(
     async () =>

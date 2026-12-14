@@ -32,8 +32,8 @@ export async function captureHidden(app, path, rect) {
 export async function enterProject(page, id) {
   await page.locator('.workbench').waitFor()
   const current = await page.evaluate(async () => (await window.tandem.invoke({ cmd: 'boot' })).flow)
-  const item = page.locator('[data-project="' + (id || current.id) + '"]')
-  if (!(await item.count())) await page.locator('.rail-head button').filter({ hasText: '演练与草稿' }).click()
-  await item.click()
+  const key = id || current?.id
+  if (!key) throw Error('Expected an existing demand in this profile')
+  await page.locator('[data-project="' + key + '"]').click()
   await page.locator('.project-tabs').waitFor()
 }

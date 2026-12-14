@@ -26,6 +26,7 @@ import type { Binding } from './Agents'
 import { Button, IconButton, api, cn, useStudio, Markdown, CopyButton, AgentIcon, time } from './ui'
 import { Activity } from './Trace'
 import { useDraft } from './Inspector'
+import { ArchiveAction } from './Archive'
 
 export function DirectChat({ fresh, initial }: { fresh: boolean; initial?: ChatInput }) {
   const {
@@ -235,6 +236,7 @@ export function DirectChat({ fresh, initial }: { fresh: boolean; initial?: ChatI
               >
                 <MessageSquarePlus size={16} />
               </IconButton>
+              <ArchiveAction item={w} disabled={busy || editing} />
               <IconButton title="删除对话" disabled={running || busy} onClick={remove}>
                 <Trash2 size={15} />
               </IconButton>

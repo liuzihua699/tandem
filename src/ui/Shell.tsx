@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { usePins } from './pins'
+import { ArchiveAction } from './Archive'
 import {
   PanelLeft,
   Pin,
@@ -13,7 +14,7 @@ import {
   SquareStack,
   ChevronRight,
   ChevronDown as Expand,
-  FlaskConical,
+  Archive,
   Files,
   History,
   Package,
@@ -39,8 +40,16 @@ import { stagesOf, taskPhaseOf } from '../shared/workflow'
 import type { Phase } from '../shared/types'
 import type { Page } from './ui'
 
-export function Titlebar({ collapsed, toggle }: { collapsed: boolean; toggle: () => void }) {
-  const { flow: w, open, surface, home } = useStudio()
+export function Titlebar({
+  collapsed,
+  toggle,
+  onSearch,
+}: {
+  collapsed: boolean
+  toggle: () => void
+  onSearch: () => void
+}) {
+  const { flow: w, open, surface, home, archives } = useStudio()
   const [max, setMax] = useState(false)
   useEffect(() => {
     const update = () => void api<boolean>({ cmd: 'window', op: 'maximized' }).then(setMax)
@@ -67,7 +76,7 @@ export function Titlebar({ collapsed, toggle }: { collapsed: boolean; toggle: ()
         <button
           className="project-select"
           onClick={() => open({ name: 'projects' })}
-          title={w.root || '内置演练'}
+          title={w.root || w.name}
         >
           <FolderOpen size={16} />
           <span className="ellipsis">{w.name}</span>
@@ -75,12 +84,17 @@ export function Titlebar({ collapsed, toggle }: { collapsed: boolean; toggle: ()
         </button>
       ) : (
         surface !== 'home' && (
-          <span className="crumb-label ellipsis">{surface === 'chat' ? w.name : '新对话'}</span>
+          <span className="crumb-label ellipsis">
+            {surface === 'chat' ? w.name : surface === 'archive' ? '归档' : '新对话'}
+          </span>
         )
       )}
-      {surface === 'flow' && w.demo && <span className="demo-flag">演练</span>}
       <div className="grow" />
-      <button className="search-btn" title="搜索工作台" onClick={() => open({ name: 'search' })}>
+      <button
+        className="search-btn"
+        title={surface === 'archive' && archives.length ? '搜索归档' : '搜索工作台'}
+        onClick={onSearch}
+      >
         <Search size={15} />
         搜索<kbd>Ctrl K</kbd>
       </button>
@@ -104,58 +118,52 @@ export function Titlebar({ collapsed, toggle }: { collapsed: boolean; toggle: ()
 }
 
 export function Sidebar({ collapsed }: { collapsed: boolean }) {
-  const { surface, home, newChat, flow: w, open, summaries, chats, sync } = useStudio()
+  const { surface, home, newChat, flow: w, open, summaries, chats, archives, showArchive, sync } = useStudio()
   const [query, setQuery] = useState('')
   const [showChat, setChat] = useState(true)
-  const [showDemos, setDemos] = useState(false)
   const [showNeeds, setNeeds] = useState(true)
   const filtered = (s: Summary) =>
     !query || [s.name, s.root, s.current].join(' ').toLowerCase().includes(query.trim().toLowerCase())
   const pins = usePins()
-  const projects = summaries
-    .filter(s => !s.demo)
-    .sort((a, b) => Number(pins.includes(b.id)) - Number(pins.includes(a.id)))
-  const demos = summaries.filter(s => s.demo)
+  const projects = [...summaries].sort((a, b) => Number(pins.includes(b.id)) - Number(pins.includes(a.id)))
   const current = surface === 'chat' || surface === 'flow' ? w.id : ''
   useEffect(() => {
     if (!current || collapsed) return
     if (surface === 'chat') setChat(true)
-    else if (w.demo) setDemos(true)
     else setNeeds(true)
     const frame = requestAnimationFrame(() =>
       document.querySelector('.rail .nav-project.active')?.scrollIntoView({ block: 'nearest' }),
     )
     return () => cancelAnimationFrame(frame)
-  }, [current, collapsed, surface, w.demo])
+  }, [current, collapsed, surface])
   function item(s: Summary) {
     return (
-      <button
-        key={s.id}
-        className={cn('nav-project', s.id === current && 'active')}
-        data-project={s.id}
-        onClick={() => sync(s.id, true)}
-        title={[s.name, s.current, s.chat ? '' : s.root].filter(Boolean).join(' · ')}
-      >
-        {s.chat ? (
-          <MessagesSquare size={14} />
-        ) : s.demo ? (
-          <FlaskConical size={14} />
-        ) : (
-          <i className={cn('signal', s.state, s.running && 'live')} />
-        )}
-        <span className="ellipsis">{s.name}</span>
-        {pins.includes(s.id) && <Pin size={12} />}
-        {s.running > 0 ? (
-          <em className="running-count">{s.running}</em>
-        ) : (
-          !s.chat &&
-          !s.demo && (
-            <small>
-              {s.done}/{s.total}
-            </small>
-          )
-        )}
-      </button>
+      <div className="rail-entry" key={s.id}>
+        <button
+          className={cn('nav-project', s.id === current && 'active')}
+          data-project={s.id}
+          onClick={() => sync(s.id, true)}
+          title={[s.name, s.current, s.chat ? '' : s.root].filter(Boolean).join(' · ')}
+        >
+          {s.chat ? (
+            <MessagesSquare size={14} />
+          ) : (
+            <i className={cn('signal', s.state, s.running && 'live')} />
+          )}
+          <span className="ellipsis">{s.name}</span>
+          {pins.includes(s.id) && <Pin size={12} />}
+          {s.running > 0 ? (
+            <em className="running-count">{s.running}</em>
+          ) : (
+            !s.chat && (
+              <small>
+                {s.done}/{s.total}
+              </small>
+            )
+          )}
+        </button>
+        <ArchiveAction item={s} />
+      </div>
     )
   }
   const head = (name: string, count: number, expanded: boolean, toggle: () => void, add?: () => void) => (
@@ -226,11 +234,16 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
               () => open({ name: 'new' }),
             )}
             {(showNeeds || query) && projects.filter(filtered).map(item)}
-            {showNeeds && !projects.length && (
-              <button className="rail-empty" onClick={() => open({ name: 'new' })}>
-                创建第一条需求
-              </button>
-            )}
+            {showNeeds &&
+              !projects.length &&
+              !query &&
+              (archives.some(item => !item.chat) ? (
+                <p className="rail-empty">暂无活跃需求</p>
+              ) : (
+                <button className="rail-empty" onClick={() => open({ name: 'new' })}>
+                  创建第一条需求
+                </button>
+              ))}
             {(!!chats.length || surface === 'compose') &&
               head(
                 '对话',
@@ -240,8 +253,6 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
                 () => newChat(),
               )}
             {(showChat || query) && chats.filter(filtered).map(item)}
-            {!!demos.length && head('演练与草稿', demos.length, showDemos, () => setDemos(!showDemos))}
-            {(showDemos || query) && demos.filter(filtered).map(item)}
             {query && ![...summaries, ...chats].some(filtered) && (
               <p className="rail-empty">没有匹配的内容</p>
             )}
@@ -249,6 +260,17 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
         </>
       )}
       <nav className="sidebar-bottom">
+        <button
+          className={cn('nav-row', surface === 'archive' && 'selected')}
+          title="归档"
+          aria-label="归档"
+          aria-current={surface === 'archive' ? 'page' : undefined}
+          onClick={showArchive}
+        >
+          <Archive size={17} />
+          <span>归档</span>
+          {!!archives.length && !collapsed && <em>{archives.length}</em>}
+        </button>
         <button
           className="nav-row"
           title="工作台设置"
@@ -291,6 +313,7 @@ export function ProjectNav() {
           <FolderOpen size={16} />
         </IconButton>
       )}
+      <ArchiveAction item={w} />
       <IconButton title="流程设置" onClick={() => open({ name: 'project' })}>
         <MoreHorizontal size={18} />
       </IconButton>
