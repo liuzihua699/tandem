@@ -21,6 +21,7 @@ import './design.css'
 import './workspace.css'
 import './bots.css'
 import './intake.css'
+import './pickers.css'
 
 function App() {
   const [snap, setSnap] = useState<Snapshot>()

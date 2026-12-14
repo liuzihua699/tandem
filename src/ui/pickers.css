@@ -1,0 +1,283 @@
+/* Keep Chromium's select semantics, keyboard controls and top-layer positioning. */
+@supports (appearance: base-select) {
+  .execution-select {
+    --picker-muted: color-mix(in srgb, var(--secondary) 68%, var(--muted));
+  }
+  :is(.execution-select, .model-menu) select,
+  :is(.execution-select, .model-menu) select::picker(select) {
+    appearance: base-select;
+  }
+
+  :is(.execution-select, .model-menu) select::picker-icon,
+  :is(.execution-select, .model-menu) option::checkmark {
+    display: none;
+  }
+
+  .execution-select select {
+    display: block;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow: hidden;
+    transition: none;
+  }
+  .execution-select select:enabled:hover {
+    border-color: color-mix(in srgb, var(--mint) 48%, var(--strong));
+  }
+  .execution-select select:is(:focus-visible, :open) {
+    outline: none;
+    border-color: var(--mint);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--mint) 12%, transparent);
+  }
+  .execution-select:has(:open) > svg,
+  .model-menu:has(:open) > svg {
+    color: var(--accent);
+    transform: rotate(180deg);
+  }
+
+  :is(.execution-select, .model-menu) select::picker(select) {
+    position-area: block-end span-inline-end;
+    position-try-order: normal;
+    position-try-fallbacks:
+      flip-block,
+      flip-inline,
+      flip-block flip-inline;
+    justify-self: start;
+    align-self: start;
+    margin-block: 5px;
+    padding: 5px;
+    min-width: min(250px, 90vw);
+    width: anchor-size(width);
+    max-width: calc(100vw - 20px);
+    max-height: min(360px, 46vh);
+    overflow: auto;
+    overscroll-behavior: contain;
+    scroll-padding: 5px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow:
+      0 4px 10px #101d2b0a,
+      0 14px 36px #101d2b1c;
+    color: var(--ink);
+    font: 460 13px/1.5 var(--font);
+    text-align: left;
+  }
+
+  :root[data-theme='dark'] :is(.execution-select, .model-menu) select::picker(select) {
+    border-color: var(--strong);
+    box-shadow:
+      0 5px 12px #0003,
+      0 16px 34px #0005;
+  }
+
+  :is(.execution-select, .model-menu) option {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 36px;
+    border-radius: 7px;
+    padding: 7px 12px 7px 10px;
+    color: var(--ink);
+    background: transparent;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  :is(.execution-select, .model-menu) option::after {
+    content: '';
+    margin-left: auto;
+    flex: none;
+    width: 6px;
+    height: 11px;
+    color: var(--accent);
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: translateY(-1px) rotate(45deg);
+    opacity: 0;
+  }
+  :is(.execution-select, .model-menu) option:enabled:hover {
+    background-color: var(--subtle);
+  }
+  :is(.execution-select, .model-menu) option:checked {
+    color: var(--accent-dark);
+    background: var(--accent-bg);
+    font-weight: 610;
+  }
+  :is(.execution-select, .model-menu) option:checked::after {
+    opacity: 1;
+  }
+  :is(.execution-select, .model-menu) option:checked:focus-visible {
+    outline: none;
+  }
+  :is(.execution-select, .model-menu) option:not(:checked):focus-visible {
+    outline: 1px solid var(--mint);
+    outline-offset: -1px;
+  }
+  .model-control {
+    anchor-scope: --model-field;
+  }
+  .model-control input {
+    anchor-name: --model-field;
+  }
+  .model-menu select::picker(select) {
+    position-anchor: --model-field;
+  }
+  .model-menu:focus-within {
+    outline: none;
+  }
+  .model-control:has(.model-menu :is(:open, :focus-visible)) input:not([type='checkbox']) {
+    border-color: var(--mint);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--mint) 12%, transparent);
+  }
+  .execution-select optgroup {
+    padding-top: 5px;
+    color: var(--picker-muted);
+    font-size: 11.5px;
+  }
+  .bot-entry {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 2px 16px;
+    min-width: 0;
+    flex: 1;
+    font: 440 13px/1.55 var(--font);
+    color: var(--secondary);
+  }
+  .bot-entry b {
+    color: var(--ink);
+  }
+  .bot-executor {
+    font-size: 12px;
+    color: var(--picker-muted);
+  }
+  .bot-divider {
+    display: none;
+  }
+  option:checked .bot-entry b {
+    color: var(--accent-dark);
+  }
+
+  .agent-select {
+    container-type: inline-size;
+    width: 100%;
+  }
+  /* Keep full Agent names and status visible even in the narrow role editor. */
+  .agent-select select::picker(select) {
+    min-width: min(300px, 90vw);
+  }
+  .agent-select select > button {
+    display: contents;
+  }
+  .agent-select option {
+    min-height: 40px;
+    padding: 5px 14px 5px 9px;
+    gap: 16px;
+  }
+  .agent-entry {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    gap: 10px;
+    line-height: 1.6;
+  }
+  .agent-symbol {
+    --symbol: var(--secondary);
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    flex: none;
+    border-radius: 7px;
+    color: var(--symbol);
+    background: color-mix(in srgb, var(--symbol) 10%, var(--surface));
+  }
+  .agent-symbol svg {
+    color: inherit;
+    stroke-width: 2;
+  }
+  .symbol-codex {
+    --symbol: var(--ink);
+  }
+  .symbol-claude {
+    --symbol: #d36c45;
+  }
+  .symbol-claude svg {
+    width: 20px;
+    height: 20px;
+    stroke-width: 2.6;
+  }
+  .symbol-pi {
+    --symbol: var(--violet);
+  }
+  .symbol-dsh {
+    --symbol: var(--blue);
+  }
+  .symbol-gemini {
+    --symbol: #6087ed;
+  }
+  .symbol-opencode {
+    --symbol: var(--secondary);
+  }
+  .symbol-qwen {
+    --symbol: var(--violet);
+  }
+  .symbol-copilot {
+    --symbol: var(--ink);
+  }
+  .agent-select button .agent-symbol {
+    height: 20px;
+    width: 20px;
+    border-radius: 6px;
+  }
+  .agent-location {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--secondary);
+    font-size: 11.5px;
+    font-weight: 480;
+    white-space: nowrap;
+  }
+  .agent-location::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--mint);
+  }
+  .loc-wsl::before {
+    background: var(--blue);
+  }
+  .loc-separate::before {
+    background: var(--violet);
+  }
+  .loc-missing {
+    color: var(--picker-muted);
+  }
+  .loc-missing::before {
+    background: transparent;
+    border: 1px solid var(--sub);
+  }
+  @media (max-height: 760px) {
+    .agent-select option {
+      min-height: 36px;
+      padding-block: 4px;
+    }
+  }
+  @container (max-width: 184px) {
+    .agent-select button .agent-symbol {
+      display: none;
+    }
+  }
+  @container (max-width: 265px) {
+    .agent-select button .agent-location {
+      display: none;
+    }
+  }
+}
+.direct-options .binding .field > * + * {
+  margin-top: 0;
+}

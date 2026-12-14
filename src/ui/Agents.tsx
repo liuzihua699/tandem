@@ -4,7 +4,7 @@ import { agents, names } from '../shared/types'
 import type { Agent, Bot, AgentConfig, Settings } from '../shared/types'
 import { allBots, builtinBots, isBuiltin, profileName } from '../shared/bots'
 import { catalog } from '../shared/catalog'
-import { api, useStudio, cn, IconButton, Select } from './ui'
+import { AgentIcon, api, useStudio, cn, IconButton, Select } from './ui'
 
 export type Binding = { bot?: Bot; agent?: Agent; model?: string; sandbox?: string }
 export function SandboxSelect({
@@ -24,7 +24,12 @@ export function SandboxSelect({
   return (
     <label>
       运行环境
-      <Select aria-label="运行环境" value={value || ''} onChange={e => change(e.target.value || undefined)}>
+      <Select
+        className="execution-select"
+        aria-label="运行环境"
+        value={value || ''}
+        onChange={e => change(e.target.value || undefined)}
+      >
         <option value="">
           常规 · {names[agent]} {lib.agents[agent].host === 'wsl' ? 'WSL' : '配置'}
         </option>
@@ -119,11 +124,12 @@ export function ModelField({
         <ChevronDown size={14} />
         <select
           disabled={disabled}
-          value={models.includes(value) ? value : ''}
+          value={value}
           aria-label={label + '列表'}
           onChange={e => change(e.target.value)}
         >
           <option value="">使用默认模型</option>
+          {value && !models.includes(value) && <option value={value}>{value}</option>}
           {models.map(m => (
             <option key={m} value={m}>
               {m}
@@ -139,6 +145,8 @@ export function ModelField({
     </div>
   )
 }
+const locations = { native: '本机', wsl: 'WSL', missing: '未检测到', separate: '独立安装' }
+
 export function AgentSelect({
   value,
   change,
@@ -149,34 +157,49 @@ export function AgentSelect({
 }: {
   value?: Agent
   change: (a?: Agent) => void
-  inherit?: boolean
+  inherit?: boolean | string
   independent?: boolean
   label?: string
   disabled?: boolean
 }) {
   const { probes, settings } = useStudio()
+  const inherited = typeof inherit === 'string' ? inherit : '使用新建默认值 · ' + names[settings.defaultAgent]
+  const locationOf = (a: Agent) => {
+    const probe = probes[a]
+    return independent ? 'separate' : probe?.ok ? probe.host : probe ? 'missing' : undefined
+  }
+  function entry(a: Agent) {
+    const location = locationOf(a)
+    return (
+      <span className="agent-entry">
+        <span className={'agent-symbol symbol-' + a} aria-hidden="true">
+          <AgentIcon agent={a} />
+        </span>
+        <span className="grow ellipsis">{names[a]}</span>
+        {location && <span className={'agent-location loc-' + location}>{locations[location]}</span>}
+      </span>
+    )
+  }
   return (
     <Select
+      className="execution-select agent-select"
       value={value || ''}
       disabled={disabled}
       aria-label={label}
+      title={value ? names[value] : inherited}
       onChange={e => change((e.target.value || undefined) as Agent | undefined)}
     >
-      {inherit && <option value="">使用新建默认值 · {names[settings.defaultAgent]}</option>}
-      {agents.map(a => (
-        <option value={a} key={a}>
-          {names[a]}
-          {independent
-            ? ' · 独立安装'
-            : probes[a]?.ok
-              ? probes[a]?.host === 'wsl'
-                ? ' · WSL'
-                : ' · 本机'
-              : probes[a]
-                ? ' · 未检测到'
-                : ''}
-        </option>
-      ))}
+      {/* Show live probe changes even if the selected Agent itself hasn't changed. */}
+      <button type="button">{value ? entry(value) : inherited}</button>
+      {inherit && <option value="">{inherited}</option>}
+      {agents.map(a => {
+        const location = locationOf(a)
+        return (
+          <option key={a} value={a} aria-label={location ? names[a] + ' · ' + locations[location] : names[a]}>
+            {entry(a)}
+          </option>
+        )
+      })}
     </Select>
   )
 }
@@ -209,14 +232,23 @@ export function BotSelect({
       ))
   const item = (b: Bot) => (
     <option key={b.id} value={b.id}>
-      {b.name} · {b.role}
-      {b.agent && !brief
-        ? ' / ' + names[b.agent] + ' · ' + (b.model || 'CLI 默认') + (b.sandbox ? ' · 沙箱' : '')
-        : ''}
+      <span className="bot-entry">
+        <span>
+          <b>{b.name}</b> · {b.role}
+        </span>
+        {b.agent && !brief && (
+          <span className="bot-executor">
+            <span className="bot-divider"> / </span>
+            {names[b.agent]} · {b.model || 'CLI 默认'}
+            {b.sandbox ? ' · 沙箱' : ''}
+          </span>
+        )}
+      </span>
     </option>
   )
   return (
     <Select
+      className="execution-select bot-select"
       aria-label={label}
       disabled={disabled}
       value={outdated ? 'snapshot' : bot?.id || ''}
@@ -326,6 +358,7 @@ export function BindingFields({
         <label>
           执行器方案
           <Select
+            className="execution-select"
             aria-label="执行器方案"
             value={selected?.id || ''}
             onChange={e => {

@@ -20,7 +20,11 @@ import {
   ScanSearch,
   SquareCode,
   TestTubeDiagonal,
-  Workflow as WorkflowIcon,
+  Asterisk,
+  Box,
+  Orbit,
+  Pi,
+  Sparkles,
   UserRound,
   Bot,
   Layers3,
@@ -229,17 +233,20 @@ export function Glyph({ s, size = '' }: { s: Step; size?: string }) {
     </span>
   )
 }
+const agentSymbols: Record<Runner | 'user', LucideIcon> = {
+  codex: SquareCode,
+  claude: Asterisk,
+  pi: Pi,
+  dsh: Layers3,
+  gemini: Sparkles,
+  opencode: Box,
+  qwen: Orbit,
+  copilot: Bot,
+  user: UserRound,
+  demo: Bot,
+}
 export function AgentIcon({ agent, size = 16 }: { agent: Runner | 'user'; size?: number }) {
-  const Icon =
-    agent === 'user'
-      ? UserRound
-      : agent === 'demo'
-        ? Bot
-        : agent === 'dsh'
-          ? Layers3
-          : agent === 'codex'
-            ? SquareCode
-            : WorkflowIcon
+  const Icon = agentSymbols[agent]
   return <Icon size={size} className={'ag-' + agent} aria-hidden="true" />
 }
 export function Owner({ s, w }: { s: Step; w: Workflow }) {

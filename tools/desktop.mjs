@@ -2,8 +2,8 @@ import { writeFile } from 'node:fs/promises'
 
 // Use the contents of the hidden test window directly. Chromium screenshot viewport
 // emulation can stall after a high-DPI resize when the native window has never been shown.
-export async function captureHidden(app, path) {
-  const data = await app.evaluate(async ({ BrowserWindow }) => {
+export async function captureHidden(app, path, rect) {
+  const data = await app.evaluate(async ({ BrowserWindow }, region) => {
     const windows = BrowserWindow.getAllWindows()
     if (windows.length !== 1 || process.env.TANDEM_TEST_HIDDEN !== '1')
       throw Error('Expected one hidden test window')
@@ -18,12 +18,13 @@ export async function captureHidden(app, path) {
     win.webContents.invalidate()
     await win.webContents.capturePage({ x: 0, y: 0, width: 1, height: 1 }, options)
     await new Promise(resolve => setTimeout(resolve, 650))
-    const image = await win.webContents.capturePage(undefined, options)
+    const image = await win.webContents.capturePage(region, options)
     ensureHidden()
     if (image.isEmpty()) throw Error('No rendered content in hidden window')
+    if (region) return image.toPNG().toString('base64')
     const width = win.getContentBounds().width
     return image.resize({ width, quality: 'best' }).toPNG().toString('base64')
-  })
+  }, rect)
   await writeFile(path, Buffer.from(data, 'base64'))
 }
 

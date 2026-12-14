@@ -100,5 +100,5 @@ try {
 }
 console.log('PASS · checked a single consistent database backup from before the upgrade')
 console.log(
-  'PASS · v1.2 snapshot → 1.3.0 → restart with old runs, conversations, draft, material, layout & template edits intact',
+  'PASS · v1.2 snapshot → current build → restart with old runs, conversations, draft, material, layout & template edits intact',
 )

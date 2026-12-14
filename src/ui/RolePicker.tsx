@@ -1,8 +1,8 @@
 import { Users } from 'lucide-react'
-import { agents, names, roles, roleNames } from '../shared/types'
+import { roles, roleNames } from '../shared/types'
 import type { Agent, Role, Roles } from '../shared/types'
-import { Select, useStudio } from './ui'
-import { BotSelect, ModelField } from './Agents'
+import { useStudio } from './ui'
+import { AgentSelect, BotSelect, ModelField } from './Agents'
 import { assignment } from '../shared/bots'
 
 export function RolePicker({ value, update }: { value: Roles; update: (v: Roles) => void }) {
@@ -48,18 +48,12 @@ export function RolePicker({ value, update }: { value: Roles; update: (v: Roles)
                   update(next)
                 }}
               />
-              <Select
-                aria-label={roleNames[k] + '执行器'}
-                value={agent ?? ''}
-                onChange={e => change(k, (e.target.value || undefined) as Agent | undefined)}
-              >
-                <option value="">跟随任务</option>
-                {agents.map(a => (
-                  <option key={a} value={a}>
-                    {names[a]}
-                  </option>
-                ))}
-              </Select>
+              <AgentSelect
+                label={roleNames[k] + '执行器'}
+                inherit="跟随任务"
+                value={agent}
+                change={a => change(k, a)}
+              />
               {agent ? (
                 <ModelField
                   key={agent}

@@ -1,4 +1,4 @@
-Tandem 同频　1.3.0　Windows x64
+Tandem 同频　1.3.1　Windows x64
 
 基于 Matt Pocock 方法论设计的多需求、多 Bot 工作台
 
