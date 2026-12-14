@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Usage } from './Usage'
 import { DocumentLedger } from './Documents'
 import {
   ArrowRight,
@@ -144,6 +145,7 @@ export function Delivery() {
             <small>{accept?.status === 'done' ? '已签收' : accept ? '验收条款' : '未设置验收节点'}</small>
           </div>
         </div>
+        <Usage key={w.id} flow={w.id} />
         {!!issues.length && (
           <div className="work-queue">
             <div className="row">

@@ -41,5 +41,6 @@ test('应用重开时保存所有对话、实际提示词与日志，挂起任�
   assert.equal(back.detail(run).prompt, '完整提示词')
   assert.equal(back.detail(run).events[0].title, '读文件')
   assert.equal(back.detail(run).status, 'cancelled')
+  assert.equal(back.usage()[0].end, undefined)
   back.close()
 })

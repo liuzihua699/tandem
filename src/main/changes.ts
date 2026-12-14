@@ -8,6 +8,8 @@ import type { ChangedFile, Preview } from '../shared/types.ts'
 
 const exec = promisify(execFile)
 const win = process.platform === 'win32'
+// Isolated copies add multiple directories to each path. Keep this option local to Git processes we launch.
+export const gitPathOptions = win ? ['-c', 'core.longpaths=true'] : []
 const binary = (process.env.PATH || '')
   .split(delimiter)
   .map(p => p.replace(/^"|"$/g, ''))
@@ -34,6 +36,7 @@ async function git(cwd: string, args: string[]) {
     [
       '--no-pager',
       '--literal-pathspecs',
+      ...gitPathOptions,
       '-c',
       'core.fsmonitor=false',
       '-c',

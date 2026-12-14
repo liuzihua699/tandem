@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { grantSchema, registrationSchema, readerSchema, uniqueReaderDomains } from './mcp.ts'
 
 export const agents = ['codex', 'claude', 'pi', 'dsh', 'gemini', 'opencode', 'qwen', 'copilot'] as const
 export const names = {
@@ -166,17 +167,26 @@ export const sandboxSchema = z
       .array(z.enum(skills))
       .max(skills.length)
       .refine(v => new Set(v).size === v.length),
-    dingTalk: z.boolean().optional(),
+    grants: z.array(grantSchema).max(12).optional(),
+    reviewMcp: z.literal(true).optional(),
     servers: z
       .array(serverSchema)
       .max(12)
       .refine(v => new Set(v.map(s => s.name.toLowerCase())).size === v.length),
   })
-  .refine(v => v.agent === 'codex' || (!v.servers.length && !v.dingTalk), '内置 MCP 管理仅支持 Codex')
   .refine(
-    v => !v.dingTalk || !v.servers.some(s => s.name.toLowerCase() === 'dingtalk-doc'),
-    '钉钉只读服务已占用 dingtalk-doc 名称',
+    v => v.agent === 'codex' || (!v.servers.length && !v.grants?.length && !v.reviewMcp),
+    '内置 MCP 管理仅支持 Codex',
   )
+  .refine(v => {
+    const items = [...v.servers, ...(v.grants ?? [])]
+    return (
+      items.length <= 12 &&
+      new Set(items.map(s => s.name.toLowerCase())).size === items.length &&
+      new Set(v.grants?.map(s => s.id)).size === (v.grants?.length ?? 0)
+    )
+  }, '同一沙箱最多 12 个服务，来源和名称不能重复。')
+  .refine(v => uniqueReaderDomains(v.grants), '链接读取工具的域名不能重复，最多保留一个默认工具。')
 export type Sandbox = z.infer<typeof sandboxSchema>
 export const settingsSchema = z.object({
   agents: z.object(byAgent),
@@ -497,7 +507,7 @@ export const actionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project'), name: label, goal: text, repositories }),
   z.object({ type: z.literal('material'), ...materialFields, phase: phaseSchema.optional() }),
   z.object({ type: z.literal('materials'), items: materialsSchema.min(1), phase: phaseSchema.optional() }),
-  z.strictObject({ type: z.literal('attachDingTalk'), id, url: webUrl, content: text.min(1) }),
+  z.strictObject({ type: z.literal('attachDocument'), id, url: webUrl, content: text.min(1) }),
   z.object({ type: z.literal('removeMaterial'), id }),
   z.object({
     type: z.literal('layout'),
@@ -546,6 +556,8 @@ export type EventKind =
 export type ChangedFile = { path: string; before: string; after: string; stamp?: string }
 export type Preview = { title: string; content: string; changedAgain: boolean; diff: boolean }
 export type Trace = {
+  usageScope?: 'step' | 'run'
+  model?: string
   kind: EventKind
   title: string
   detail?: string
@@ -589,8 +601,10 @@ export type Notice =
   | { kind: 'refresh'; flow?: string }
   | { kind: 'trace'; flow: string; node: string; runId: string; event: Trace }
 export const requestSchema = z.discriminatedUnion('cmd', [
-  z.strictObject({ cmd: z.literal('checkDingTalk') }),
-  z.strictObject({ cmd: z.literal('readDingTalk'), url: webUrl }),
+  z.strictObject({ cmd: z.literal('usage'), flow: id.optional() }),
+  z.strictObject({ cmd: z.literal('discoverMcp') }),
+  z.strictObject({ cmd: z.literal('checkMcp'), server: registrationSchema }),
+  z.strictObject({ cmd: z.literal('readMcp'), server: registrationSchema, rule: readerSchema, url: webUrl }),
   z.object({ cmd: z.literal('readUrl'), url: webUrl }),
   z.object({ cmd: z.literal('installSandbox'), value: sandboxSchema }),
   z.object({

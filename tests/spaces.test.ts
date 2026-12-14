@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { join, resolve } from 'node:path'
+import { snapshot } from '../src/main/changes.ts'
 import { Spaces } from '../src/main/spaces.ts'
 function setup() {
   const testRoot = resolve('.local')
@@ -73,4 +74,25 @@ test('预览后副本被修改或主工作区有重叠更改，拒绝合入并�
   await assert.rejects(spaces.apply(root, id, after.digest), /冲突|变更/)
   assert.equal(readFileSync(join(root, 'base.txt'), 'utf8'), 'manual\n')
   await assert.rejects(spaces.prepare(root, '../../other'), /标识/)
+})
+
+test('深层工程可以在隔离副本查看变更并合入，保留原仓库 Git 配置', async () => {
+  const { root, spaces } = setup()
+  const config = join(root, '.git', 'config')
+  const before = readFileSync(config, 'utf8')
+  const id = crypto.randomUUID()
+  const work = await spaces.prepare(root, id)
+  const segments = Array.from({ length: 12 }, (_, i) => 'subproject-package-' + i)
+  const file = [...segments, 'feature.txt'].join('/')
+  assert.ok(join(root, file).length > 260)
+  mkdirSync(join(work, ...segments), { recursive: true })
+  writeFileSync(join(work, file), 'isolated output\n')
+  assert.ok((await snapshot(work)).has(file))
+  const preview = await spaces.preview(root, id)
+  assert.deepEqual(preview.files, [file])
+  assert.equal(preview.conflict, undefined)
+  await spaces.apply(root, id, preview.digest)
+  assert.equal(readFileSync(join(root, file), 'utf8'), 'isolated output\n')
+  assert.ok((await snapshot(root)).has(file))
+  assert.equal(readFileSync(config, 'utf8'), before)
 })

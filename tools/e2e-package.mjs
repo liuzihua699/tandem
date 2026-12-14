@@ -4,7 +4,9 @@ import { resolve } from 'node:path'
 const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
 const exe = resolve('release', 'Tandem-' + version + '-win32-x64', 'Tandem.exe')
 for (const script of [
-  'e2e-dingtalk',
+  'e2e-mcp',
+  'e2e-view',
+  'e2e-usage',
   'e2e-archive',
   'e2e-pickers',
   'e2e-workbench',

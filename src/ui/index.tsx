@@ -25,6 +25,8 @@ import './bots.css'
 import './intake.css'
 import './pickers.css'
 import './archive.css'
+import './usage.css'
+import './mcp.css'
 
 // Shared UI context for an empty workspace. The main process never stores or runs this view.
 const emptyView = { ...createFlow({ name: '', root: '', goal: '' }, blank()), id: '' }

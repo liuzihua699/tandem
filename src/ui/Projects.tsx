@@ -15,7 +15,7 @@ import {
   ShieldCheck,
 } from 'lucide-react'
 import type { Source } from '../shared/types'
-import { dingTalkId } from '../shared/dingtalk'
+import { McpPreview } from './Mcp'
 import { TemplatePicker } from './Templates'
 import { inputDependents, stagesOf } from '../shared/workflow'
 import {
@@ -428,22 +428,9 @@ export function Article({ id }: { id?: string }) {
   const [busy, wait] = useState(false)
   const [error, fail] = useState('')
   const [preview, show] = useState<{ id: string; url: string; content: string }>()
-  const ding = !!doc && !doc.from && doc.sourceType === 'link' && !!dingTalkId(doc.url)
-  const body = ding && preview?.id === doc?.id && preview?.url === doc?.url ? preview?.content : undefined
+  const isLink = !!doc && !doc.from && doc.sourceType === 'link' && !!doc.url
+  const body = isLink && preview?.id === doc?.id && preview?.url === doc?.url ? preview?.content : undefined
   const close = () => open(null)
-  async function read() {
-    if (busy || !ding || !doc?.url) return
-    wait(true)
-    fail('')
-    try {
-      const result = await api<Source>({ cmd: 'readDingTalk', url: doc.url })
-      show({ id: doc.id, url: doc.url, content: result.content })
-    } catch (e) {
-      fail((e as Error).message)
-    } finally {
-      wait(false)
-    }
-  }
   async function save() {
     if (busy || !body || !doc?.url) return
     const affected = inputDependents(w, false, doc.phase)
@@ -455,7 +442,7 @@ export function Article({ id }: { id?: string }) {
     if (
       count &&
       !(await confirm({
-        title: '保存钉钉正文？',
+        title: '保存链接正文？',
         body: '将更新这份资料，' + count + ' 个已有进展的相关节点需要重新执行。保留原链接、历史和工程文件。',
         ok: '确认保存',
       }))
@@ -463,9 +450,9 @@ export function Article({ id }: { id?: string }) {
       return
     wait(true)
     try {
-      await act({ type: 'attachDingTalk', id: doc.id, url: doc.url, content: body })
+      await act({ type: 'attachDocument', id: doc.id, url: doc.url, content: body })
       close()
-      toast('已保存钉钉正文，可以重新运行研读节点')
+      toast('已保存链接正文，可以重新运行研读节点')
     } catch (e) {
       fail((e as Error).message)
     } finally {
@@ -479,23 +466,15 @@ export function Article({ id }: { id?: string }) {
       icon={FileText}
       onClose={close}
       footer={
-        ding && (
+        isLink && (
           <>
             <span className="grow hint">
-              {body
-                ? chars(body) + ' · 尚未保存'
-                : busy
-                  ? '正在通过钉钉 MCP 读取…'
-                  : '仅保存链接，未读取正文'}
+              {body ? chars(body) + ' · 尚未保存' : busy ? '正在通过 MCP 读取…' : '仅保存链接，未读取正文'}
             </span>
             <Button onClick={close}>{body ? '放弃预览' : '关闭'}</Button>
-            {body ? (
+            {body && (
               <Button className="primary" disabled={busy} onClick={save}>
                 保存正文
-              </Button>
-            ) : (
-              <Button className="primary" disabled={busy} onClick={read}>
-                {busy ? '正在读取…' : '用钉钉 MCP 读取正文'}
               </Button>
             )}
           </>
@@ -507,14 +486,14 @@ export function Article({ id }: { id?: string }) {
             ' · ' +
             when(doc.at) +
             ' · ' +
-            (ding ? '钉钉文档' : chars(doc.content))
+            (isLink ? '链接资料' : chars(doc.content))
           : ''
       }
     >
       {doc?.url && (
         <div className="decision">
           <div className="grow">
-            <b>{body ? '钉钉正文 · 预览中' : busy && ding ? '正在读取钉钉文档…' : sourceTitle(doc)}</b>
+            <b>{body ? 'MCP 正文 · 预览中' : busy && isLink ? '正在读取文档…' : sourceTitle(doc)}</b>
             <p className="path">{doc.url}</p>
           </div>
           <CopyButton text={doc.url} />
@@ -531,25 +510,31 @@ export function Article({ id }: { id?: string }) {
           </div>
         </div>
       )}
-      {ding && (
-        <div className="ding-summary">
-          <ShieldCheck size={16} />
-          <p>
-            {body
-              ? '仅供预览。保存后，接收这份资料的节点将使用当前正文，后续无需访问钉钉。'
-              : '通过本机 Codex 中的 dingtalk-doc 只读预览。读取不会启动模型，保存前不会改变需求。也可以给节点选择开启钉钉文档的 Codex 沙箱，在运行时读取。'}
-          </p>
-        </div>
-      )}
+      {isLink &&
+        doc?.url &&
+        (!body ? (
+          <McpPreview
+            key={doc.id}
+            url={doc.url}
+            busy={busy}
+            wait={wait}
+            onRead={result => show({ id: doc.id, url: doc.url!, content: result.content })}
+          />
+        ) : (
+          <div className="mcp-summary">
+            <ShieldCheck size={16} />
+            <p>仅供预览。保存后，接收这份资料的节点将使用当前正文，无需再次连接服务。</p>
+          </div>
+        ))}
       {error && (
         <div role="alert" className="warning-block">
           {error}
         </div>
       )}
-      {doc && (!ding || body) && (
+      {doc && (!isLink || body) && (
         <div className="trace-block">
-          {body || (doc.sourceType === 'web' && dingTalkId(doc.url)) ? (
-            <div className="ding-article">
+          {body || doc.sourceType === 'web' ? (
+            <div className="mcp-article">
               <Markdown text={body ?? doc.content} document />
             </div>
           ) : (

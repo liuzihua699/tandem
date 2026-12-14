@@ -1,5 +1,5 @@
 // Optional offline compatibility check against an installed native Codex.
-// Uses an isolated home, a synthetic document and no model turn or real DingTalk account.
+// Uses an isolated home, a synthetic document and no model turn or real external account.
 import { strict as assert } from 'node:assert'
 import { spawn } from 'node:child_process'
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { createInterface } from 'node:readline'
 import { nativePaths } from '../src/main/agents/probe.ts'
 import { sandboxEnv, writeCodexProfile } from '../src/main/agents/sandbox.ts'
-import { sessionEnv, startDingTalkSession } from '../src/main/agents/dingtalk-session.ts'
+import { startMcpSession } from '../src/main/agents/mcp-session.ts'
 const exe = nativePaths('codex', '').find(p => process.platform !== 'win32' || /\.exe$/i.test(p))
 if (!exe) throw Error('Missing native Codex')
 const tmp = mkdtempSync(join(tmpdir(), 'tandem-mcp-'))
@@ -18,17 +18,31 @@ const env = sandboxEnv(tmp)
 writeCodexProfile(env, { servers: [] })
 let calls = 0,
   closed = false
-const proxy = await startDingTalkSession(['Fixture01'], () => {}, {
-  read: async id => {
-    assert.equal(id, 'Fixture01')
-    calls++
-    return { name: 'Fixture', content: 'Tandem compatibility check' }
-  },
-  close: () => {
-    closed = true
-  },
-})
-env[sessionEnv] = proxy.token
+const proxy = await startMcpSession(
+  [
+    {
+      name: 'spec-reader',
+      tools: [],
+      reader: { tool: 'read_text', argument: 'fileId', part: 'last', domain: 'docs.example.test', field: '' },
+    },
+  ],
+  ['https://docs.example.test/docs/Fixture01'],
+  () => {},
+  undefined,
+  async () => ({
+    tools: [{ name: 'read_text', args: ['fileId'] }],
+    call: async (name, args) => {
+      assert.equal(name, 'read_text')
+      assert.deepEqual(args, { fileId: 'Fixture01' })
+      calls++
+      return { structuredContent: { title: 'Fixture', markdown: 'Tandem compatibility check' } }
+    },
+    close: () => {
+      closed = true
+    },
+  }),
+)
+Object.assign(env, proxy.env)
 const pro = spawn(exe, [...proxy.args, 'app-server', '--listen', 'stdio://'], {
   windowsHide: true,
   cwd,
@@ -72,7 +86,7 @@ createInterface({ input: pro.stdout }).on('line', l => {
 })
 try {
   const hello = await rpc('initialize', {
-    clientInfo: { name: 'tandem_validation', title: 'Tandem check', version: '1.4.1' },
+    clientInfo: { name: 'tandem_validation', title: 'Tandem check', version: '1.5.0' },
     capabilities: { experimentalApi: true },
   })
   send({ method: 'initialized' })
@@ -86,24 +100,24 @@ try {
   const threadId = data.thread.id
   const inventory = await rpc('mcpServerStatus/list', {
     threadId,
-    serverName: 'dingtalk-doc',
+    serverName: 'spec-reader',
     detail: 'toolsAndAuthOnly',
   })
-  const item = inventory.data.find(x => x.name === 'dingtalk-doc')
+  const item = inventory.data.find(x => x.name === 'spec-reader')
   console.log(
-    'DingTalk registered',
+    'Synthetic reader registered',
     !!item,
     'read registered',
-    !!item?.tools?.get_document_content,
+    !!item?.tools?.read_text,
     'tools',
     Object.keys(item?.tools || {}).length,
   )
-  assert.deepEqual(Object.keys(item?.tools || {}), ['get_document_content'])
+  assert.deepEqual(Object.keys(item?.tools || {}), ['read_text'])
   const result = await rpc('mcpServer/tool/call', {
     threadId,
-    server: 'dingtalk-doc',
-    tool: 'get_document_content',
-    arguments: { nodeId: 'Fixture01' },
+    server: 'spec-reader',
+    tool: 'read_text',
+    arguments: { fileId: 'Fixture01' },
   })
   assert.equal(result.content?.[0]?.text, 'Tandem compatibility check')
   assert.equal(calls, 1)

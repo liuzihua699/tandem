@@ -3,9 +3,8 @@ import { isAbsolute, normalize, sep, join, dirname } from 'node:path'
 import { assignment, botSummary, botOf } from '../shared/bots.ts'
 import { temporaryDshModel } from './agents/dsh.ts'
 import { AgentSandboxes } from './agents/sandbox.ts'
-import { openDingTalk } from './agents/dingtalk.ts'
-import { startDingTalkSession, sessionEnv } from './agents/dingtalk-session.ts'
-import { chatDocumentIds, dingTalkLinks, sandboxTools, missingDingTalk } from '../shared/dingtalk.ts'
+import { startMcpSession } from './agents/mcp-session.ts'
+import { chatLinks, materialLinks, sandboxTools } from '../shared/mcp.ts'
 import { cautious } from '../shared/catalog.ts'
 import type { Store } from './store.ts'
 import {
@@ -578,7 +577,7 @@ export class Engine {
     let cwd = workspaceOf(w, s)
     let reviewed: string | undefined
     let patch: ReturnType<typeof temporaryDshModel> | undefined
-    let ding: Awaited<ReturnType<typeof startDingTalkSession>> | undefined
+    let session: Awaited<ReturnType<typeof startMcpSession>> | undefined
     let result: Result, baseline: Awaited<ReturnType<typeof workingTree>> | undefined
     try {
       const agent = r.agent
@@ -645,38 +644,42 @@ export class Engine {
         }
         if (agent === 'dsh' && r.model) patch = temporaryDshModel(r.model)
         const args = cliArgs(agent, r.model, isWrite(s), p.version, !!w.chat && !w.chat.bound, patch?.path)
-        const ids = task.consulting ? [] : w.chat ? chatDocumentIds(user) : dingTalkLinks(materialsFor(w, s))
-        if (ids.length && s.kind === 'read' && missingDingTalk(box))
-          throw Error(
-            '当前沙箱未启用钉钉文档。请在需求资料中读取并保存正文，或为节点分配已开启钉钉文档的 Codex 沙箱。',
-          )
-        if (box?.dingTalk && ids.length && isolated && agent === 'codex') {
+        const links = task.consulting ? [] : w.chat ? chatLinks(user) : materialLinks(materialsFor(w, s))
+        if (box?.reviewMcp && links.length && s.kind === 'read')
+          throw Error('旧版链接读取授权已停用，请在 Agent 沙箱重新选择 MCP 工具，或在资料中保存正文。')
+        if (box?.grants?.length && isolated && agent === 'codex') {
           const controller = new AbortController()
           task.stop = () => controller.abort()
-          const client = await openDingTalk(controller.signal)
-          ding = await startDingTalkSession(
-            ids,
-            (chars, ordinal) =>
+          session = await startMcpSession(
+            box.grants,
+            links,
+            (server, tool, chars, ordinal) =>
               emit({
                 kind: 'status',
-                title: '钉钉 MCP 已读取正文',
-                detail: '第 ' + ordinal + ' 份 · ' + chars.toLocaleString() + ' 字符 · get_document_content',
+                title: 'MCP 已读取正文',
+                detail:
+                  server + ' / ' + tool + ' · 第 ' + ordinal + ' 份 · ' + chars.toLocaleString() + ' 字符',
                 at: Date.now(),
               }),
-            client,
+            controller.signal,
           )
           if (task.cancelled) throw Error('已停止')
-          isolated.env[sessionEnv] = ding.token
-          emit({
-            kind: 'status',
-            title: '钉钉文档 · 只读',
-            detail:
-              '本轮仅授权 ' + new Set(ids).size + ' 份文档' + (client.mapped ? ' · 已适配 WSL 路径' : ''),
-            at: Date.now(),
-          })
+          Object.assign(isolated.env, session.env)
+          if (session.args.length)
+            emit({
+              kind: 'status',
+              title: '本轮已连接 MCP',
+              detail: Object.keys(session.env).length + ' 个服务 · 仅暴露已授权工具',
+              at: Date.now(),
+            })
         }
-        const cmd = makeCommand(p, cwd, ding ? [...ding.args, ...args] : args, settings.timeout * 60 * 1000)
-        if (ding) cmd.display = [p.path, ...args].join(' ')
+        const cmd = makeCommand(
+          p,
+          cwd,
+          session ? [...session.args, ...args] : args,
+          settings.timeout * 60 * 1000,
+        )
+        if (session) cmd.display = [p.path, ...args].join(' ')
         if (isolated) cmd.env = isolated.env
         r.host = box ? '沙箱 · ' + box.name : p.host === 'wsl' ? 'WSL ' + (p.distro || '默认发行版') : '本机'
         r.command = cmd.display || [p.path, ...args].join(' ')
@@ -692,12 +695,12 @@ export class Engine {
       this.db.setRun(r)
       task.stop = job.cancel
       result = await job.result
-      if (ding && s.kind === 'read' && result.status === 'success' && !ding.complete()) {
+      if (session && s.kind === 'read' && result.status === 'success' && !session.complete()) {
         result = {
           status: 'error',
           text: '',
           error:
-            '未通过钉钉 MCP 读全本节点的文档，研读已暂停。请检查授权或在需求资料中读取并保存正文后重试。',
+            '本轮未读全匹配 MCP 规则的资料，研读已暂停。请检查授权和读取规则，或在需求资料中保存正文后重试。',
         }
       }
       if (reviewed && s.space && result.status === 'success') {
@@ -713,7 +716,7 @@ export class Engine {
     } catch (err) {
       result = { status: 'error', text: '', error: cleanLog(message(err)) }
     } finally {
-      ding?.close()
+      session?.close()
       patch?.dispose()
     }
     if (baseline && !this.closed) {

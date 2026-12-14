@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect } from 'react'
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -15,6 +15,7 @@ import {
   ConnectionLineType,
 } from '@xyflow/react'
 import type { Node, Edge, NodeProps, Connection, OnNodeDrag, XYPosition, EdgeProps } from '@xyflow/react'
+import { useCanvasView } from './useCanvasView'
 import { elk } from './layout'
 import { fanLayout, smallCard } from './fan-layout'
 import { TaskStrip, TaskMap } from './TaskMap'
@@ -432,8 +433,7 @@ function Board() {
   const [mini, setMini] = useState(phase === tasks && w.tickets.length > 1)
   const [round, layout] = useState(0)
   const [fail, failed] = useState(false)
-  const { fitView, setCenter } = useReactFlow()
-  const viewRef = useRef<HTMLDivElement>(null)
+  const { setCenter } = useReactFlow()
   const filtered = w.steps.filter(s => phase === 'all' || s.phase === phase)
   const compact = phase === tasks && filtered.some(s => s.ticket)
   const overview = phase === 'all'
@@ -566,16 +566,6 @@ function Board() {
     edges.map(e => e.id),
     round,
   ])
-  const fit = useCallback(
-    (smooth = true) =>
-      void fitView({
-        padding: { top: '30px', bottom: '75px', x: fan ? '40px' : '28px' },
-        maxZoom: 1.12,
-        minZoom: 0.1,
-        duration: smooth ? 240 : 0,
-      }),
-    [fitView, !!fan],
-  )
   useEffect(() => {
     let cancel = false
     setMapping({})
@@ -601,23 +591,11 @@ function Board() {
     }
   }, [signature])
   const show = Object.keys(mapping).length > 0
-  useEffect(() => {
-    if (!viewRef.current || !show) return
-    let t = window.setTimeout(() => fit(false), 40)
-    const observer = new ResizeObserver(() => {
-      clearTimeout(t)
-      t = window.setTimeout(() => fit(false), 65)
-    })
-    observer.observe(viewRef.current)
-    return () => {
-      observer.disconnect()
-      clearTimeout(t)
-    }
-  }, [fit, show, signature])
   const nodes = graph.map(n => ({
     ...n,
     position: manual[n.id] || (phase !== 'all' && n.data.step?.position) || mapping[n.id] || n.position,
   }))
+  const view = useCanvasView(w.id, phase, 'nodes', show ? nodes : [], mapping, !!fan)
   const onDrag: OnNodeDrag<GraphNode> = (_, n) => setManual(old => ({ ...old, [n.id]: n.position }))
   const onEnd: OnNodeDrag<GraphNode> = (_, n) => {
     setManual(old => ({ ...old, [n.id]: n.position }))
@@ -674,8 +652,9 @@ function Board() {
     )
   }
   return (
-    <div className="canvas-view" ref={viewRef}>
+    <div className="canvas-view" ref={view.ref}>
       <ReactFlow<GraphNode>
+        {...view.events}
         nodes={show ? nodes : []}
         edges={show ? edges : []}
         nodeTypes={nodeTypes}
@@ -724,7 +703,7 @@ function Board() {
         )}
         <Panel position="bottom-left">
           <Dock
-            fit={() => fit()}
+            fit={view.fit}
             locate={locate}
             mini={mini}
             toggle={() => setMini(!mini)}
@@ -732,6 +711,7 @@ function Board() {
               if (phase !== 'all') {
                 await act({ type: 'layout', positions: null, phase })
               }
+              view.reset()
               layout(x => x + 1)
               toast('已按依赖关系重新布局')
             }}
@@ -805,7 +785,7 @@ export function Canvas() {
           <TaskStrip map={taskView} toggle={show} />
         </>
       )}
-      <ReactFlowProvider key={flow.id + phase + taskView}>
+      <ReactFlowProvider key={JSON.stringify([flow.id, phase, taskView])}>
         {taskView ? (
           <TaskMap
             relay={id => {

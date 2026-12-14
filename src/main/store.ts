@@ -1,3 +1,5 @@
+import { usageForRun } from './agents/usage.ts'
+import type { UsageRow } from '../shared/usage.ts'
 import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -20,6 +22,7 @@ const interrupted = '上次退出时仍在运行，实际结果未知。请先�
 const decode = <T>(s: unknown): T => JSON.parse(String(s))
 export class Store {
   private db: DatabaseSync
+  private meters = new Map<string, ReturnType<typeof usageForRun>>()
   private readonly fixtures: boolean
   constructor(path: string, options: { fixtures?: boolean } = {}) {
     this.fixtures = !!options.fixtures
@@ -48,6 +51,8 @@ export class Store {
       CREATE TABLE IF NOT EXISTS traces (num INTEGER PRIMARY KEY, run TEXT REFERENCES runs(id) ON DELETE CASCADE, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS run_lookup ON runs(flow,started);
       CREATE INDEX IF NOT EXISTS trace_lookup ON traces(run,num);
+      CREATE INDEX IF NOT EXISTS usage_lookup ON traces(run,num)
+        WHERE json_valid(data) AND json_extract(data,'$.kind')='usage';
     `)
     if (version < 4)
       this.atomic(() => {
@@ -126,24 +131,25 @@ export class Store {
     const raw = this.option('settings')
     if (!raw) return structuredClone(defaults)
     const data = JSON.parse(raw)
-    const grants = new Set<string>(Array.isArray(data.dingTalkSandboxes) ? data.dingTalkSandboxes : [])
-    if (grants.size && Array.isArray(data.sandboxes))
-      for (const box of data.sandboxes) if (grants.has(box.id)) box.dingTalk = true
+    // 1.4.1 opted in to a fixed document reader. Never convert that into access to arbitrary tools.
+    const old = new Set<string>(Array.isArray(data.dingTalkSandboxes) ? data.dingTalkSandboxes : [])
+    const bindings = Array.isArray(data.mcpBindings) ? data.mcpBindings : []
+    for (const box of data.sandboxes ?? []) {
+      const row = bindings.find((b: { id: string }) => b.id === box.id)
+      if (row?.grants?.length) box.grants = row.grants
+      if (old.has(box.id) || row?.reviewMcp) box.reviewMcp = true
+    }
     return settingsSchema.parse(data)
   }
   set settings(s: Settings) {
-    // 1.4.0 strictly validates sandbox entries, but ignores extra top-level keys.
-    // Keep the opt-in list in this same atomic record. An older client saving settings
-    // drops the grants, safely returning to the disabled state.
-    const dingTalkSandboxes = s.sandboxes.filter(b => b.dingTalk).map(b => b.id)
-    const sandboxes = s.sandboxes.map(box => ({ ...box, dingTalk: undefined }))
+    // Keep legacy strict sandbox objects readable and store references only, never service credentials.
+    const mcpBindings = s.sandboxes
+      .filter(b => b.grants?.length || b.reviewMcp)
+      .map(({ id, grants, reviewMcp }) => ({ id, grants, reviewMcp }))
+    const sandboxes = s.sandboxes.map(b => ({ ...b, grants: undefined, reviewMcp: undefined }))
     this.setOption(
       'settings',
-      JSON.stringify({
-        ...s,
-        sandboxes,
-        dingTalkSandboxes: dingTalkSandboxes.length ? dingTalkSandboxes : undefined,
-      }),
+      JSON.stringify({ ...s, sandboxes, mcpBindings: mcpBindings.length ? mcpBindings : undefined }),
     )
   }
   get last() {
@@ -220,6 +226,7 @@ export class Store {
   delete(id: string) {
     if (summary(this.active(id)).running) throw Error('请先停止这个流程的运行任务')
     this.db.prepare('DELETE FROM flows WHERE id=?').run(id)
+    this.meters.clear()
   }
   transfer(source: Workflow, destination: Workflow) {
     this.atomic(() => {
@@ -246,6 +253,54 @@ export class Store {
   }
   append(id: string, event: Trace) {
     this.db.prepare('INSERT INTO traces(run,data) VALUES(?,?)').run(id, JSON.stringify(event))
+    if (event.kind === 'usage') this.meters.delete(id)
+  }
+  // No prompts, commands, paths, sessions or tool results cross this IPC boundary.
+  usage(flow?: string): UsageRow[] {
+    const byFlow = new Map(
+      this.list()
+        .filter(s => !s.demo)
+        .map(s => [s.id, s]),
+    )
+    const events = this.db.prepare(
+      "SELECT data FROM traces INDEXED BY usage_lookup WHERE run=? AND json_valid(data) AND json_extract(data,'$.kind')='usage' ORDER BY num",
+    )
+    const records = flow
+      ? this.runs(flow)
+      : this.db
+          .prepare('SELECT data FROM runs ORDER BY started DESC,rowid DESC')
+          .all()
+          .map(r => decode<RunInfo>(r.data))
+    return records.flatMap<UsageRow>(r => {
+      const item = byFlow.get(r.flow)
+      if (!item || r.agent === 'demo') return []
+      let usage = this.meters.get(r.id)
+      if (!usage) {
+        usage = usageForRun(
+          r.agent,
+          events.all(r.id).map(t => decode<Trace>(t.data)),
+        )
+        this.meters.set(r.id, usage)
+      }
+      const { reportedModel, ...meter } = usage
+      return [
+        {
+          id: r.id,
+          flow: r.flow,
+          node: r.node,
+          title: r.title,
+          agent: r.agent,
+          model: reportedModel || r.model || '',
+          name: item.name,
+          chat: !!item.chat,
+          start: r.start,
+          // A recovery timestamp records when the app reopened, not when the previous process stopped.
+          end: r.error === interrupted ? undefined : r.end,
+          status: r.status,
+          ...meter,
+        },
+      ]
+    })
   }
   runs(flow: string): RunInfo[] {
     return this.db

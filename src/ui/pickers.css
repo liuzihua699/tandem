@@ -1,40 +1,40 @@
 /* Keep Chromium's select semantics, keyboard controls and top-layer positioning. */
 @supports (appearance: base-select) {
-  .execution-select {
+  .select {
     --picker-muted: color-mix(in srgb, var(--secondary) 68%, var(--muted));
   }
-  :is(.execution-select, .model-menu) select,
-  :is(.execution-select, .model-menu) select::picker(select) {
+  :is(.select, .model-menu) select,
+  :is(.select, .model-menu) select::picker(select) {
     appearance: base-select;
   }
 
-  :is(.execution-select, .model-menu) select::picker-icon,
-  :is(.execution-select, .model-menu) option::checkmark {
+  :is(.select, .model-menu) select::picker-icon,
+  :is(.select, .model-menu) option::checkmark {
     display: none;
   }
 
-  .execution-select select {
+  .select select {
     display: block;
     text-overflow: ellipsis;
     white-space: nowrap;
     overflow: hidden;
     transition: none;
   }
-  .execution-select select:enabled:hover {
+  .select select:enabled:hover {
     border-color: color-mix(in srgb, var(--mint) 48%, var(--strong));
   }
-  .execution-select select:is(:focus-visible, :open) {
+  .select select:is(:focus-visible, :open) {
     outline: none;
     border-color: var(--mint);
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--mint) 12%, transparent);
   }
-  .execution-select:has(:open) > svg,
+  .select:has(:open) > svg,
   .model-menu:has(:open) > svg {
     color: var(--accent);
     transform: rotate(180deg);
   }
 
-  :is(.execution-select, .model-menu) select::picker(select) {
+  :is(.select, .model-menu) select::picker(select) {
     position-area: block-end span-inline-end;
     position-try-order: normal;
     position-try-fallbacks:
@@ -63,14 +63,14 @@
     text-align: left;
   }
 
-  :root[data-theme='dark'] :is(.execution-select, .model-menu) select::picker(select) {
+  :root[data-theme='dark'] :is(.select, .model-menu) select::picker(select) {
     border-color: var(--strong);
     box-shadow:
       0 5px 12px #0003,
       0 16px 34px #0005;
   }
 
-  :is(.execution-select, .model-menu) option {
+  :is(.select, .model-menu) option {
     display: flex;
     align-items: center;
     gap: 12px;
@@ -83,7 +83,7 @@
     overflow-wrap: anywhere;
     cursor: pointer;
   }
-  :is(.execution-select, .model-menu) option::after {
+  :is(.select, .model-menu) option::after {
     content: '';
     margin-left: auto;
     flex: none;
@@ -95,21 +95,21 @@
     transform: translateY(-1px) rotate(45deg);
     opacity: 0;
   }
-  :is(.execution-select, .model-menu) option:enabled:hover {
+  :is(.select, .model-menu) option:enabled:hover {
     background-color: var(--subtle);
   }
-  :is(.execution-select, .model-menu) option:checked {
+  :is(.select, .model-menu) option:checked {
     color: var(--accent-dark);
     background: var(--accent-bg);
     font-weight: 610;
   }
-  :is(.execution-select, .model-menu) option:checked::after {
+  :is(.select, .model-menu) option:checked::after {
     opacity: 1;
   }
-  :is(.execution-select, .model-menu) option:checked:focus-visible {
+  :is(.select, .model-menu) option:checked:focus-visible {
     outline: none;
   }
-  :is(.execution-select, .model-menu) option:not(:checked):focus-visible {
+  :is(.select, .model-menu) option:not(:checked):focus-visible {
     outline: 1px solid var(--mint);
     outline-offset: -1px;
   }
@@ -129,7 +129,20 @@
     border-color: var(--mint);
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--mint) 12%, transparent);
   }
-  .execution-select optgroup {
+  :is(.select, .model-menu) option:disabled {
+    cursor: not-allowed;
+    color: var(--muted);
+    opacity: 0.75;
+  }
+  :is(.select, .model-menu) option[hidden] {
+    display: none;
+  }
+  .select select:disabled {
+    cursor: not-allowed;
+    background-color: var(--subtle);
+    color: var(--muted);
+  }
+  .select optgroup {
     padding-top: 5px;
     color: var(--picker-muted);
     font-size: 11.5px;

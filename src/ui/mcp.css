@@ -1,0 +1,219 @@
+.mcp-overview,
+.mcp-card {
+  container-type: inline-size;
+  margin: 10px 0 14px;
+  padding: 12px 14px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--side);
+  color: var(--ink);
+  min-width: 0;
+  font-size: 12.5px;
+}
+.mcp-overview summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 600;
+}
+.mcp-overview summary b {
+  font-size: 11px;
+  border-radius: 5px;
+  background: var(--accent-bg);
+  color: var(--accent-dark);
+  padding: 1px 6px;
+}
+.mcp-overview summary span {
+  color: var(--secondary);
+  font-weight: 450;
+  font-size: 12px;
+}
+.mcp-overview[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.mcp-inventory {
+  display: grid;
+  max-height: 235px;
+  overflow: auto;
+  margin: 9px 0;
+}
+.mcp-inventory > div {
+  padding: 7px 4px;
+  border-top: 1px solid var(--border);
+  color: var(--secondary);
+  font-size: 12px;
+}
+.mcp-inventory b {
+  color: var(--ink);
+}
+.mcp-card .mcp-head {
+  color: var(--ink);
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.mcp-head > svg,
+.mcp-overview summary > svg:first-child,
+.mcp-chosen svg {
+  color: var(--accent);
+}
+.mcp-card p,
+.mcp-overview p {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.mcp-overview p:not(.red),
+.mcp-card .mcp-help {
+  color: var(--secondary);
+}
+.mcp-card .mcp-help svg {
+  vertical-align: -2px;
+  margin-right: 3px;
+  color: var(--accent);
+}
+.mcp-card .mcp-pick .select {
+  flex: 1;
+  min-width: 0;
+}
+.mcp-card .select select,
+.mcp-card input:not([type='checkbox']) {
+  width: 100%;
+  min-width: 0;
+  font-size: 12.5px;
+  height: 32px;
+  line-height: 1.4;
+  padding-block: 5px;
+  background-color: var(--surface);
+}
+.mcp-card .mcp-pick .btn {
+  flex: none;
+  min-height: 32px;
+}
+.mcp-chosen {
+  margin-bottom: 12px;
+}
+.mcp-chosen > div {
+  border-radius: 7px;
+  background: var(--accent-bg);
+  color: var(--accent-dark);
+  padding: 3px 8px;
+  margin-bottom: 6px;
+}
+.mcp-chosen button.ellipsis {
+  display: block;
+  max-width: 48%;
+  font-weight: 610;
+}
+.mcp-chosen span {
+  font-size: 11.5px;
+}
+.mcp-chosen .icbtn {
+  width: 26px;
+  height: 26px;
+}
+.mcp-selection {
+  padding: 12px 0 7px;
+}
+.mcp-card .mcp-selection input[type='search'] {
+  width: 150px;
+  height: 29px;
+}
+.mcp-tools {
+  max-height: 325px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 9px;
+}
+.mcp-tools .mcp-tool {
+  padding: 8px 11px;
+}
+.mcp-tool + .mcp-tool {
+  border-top: 1px solid var(--divider);
+}
+.mcp-tool.chosen {
+  background: color-mix(in srgb, var(--accent-bg) 55%, var(--surface));
+}
+.mcp-tool .row > label {
+  flex-direction: row;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  font: 500 12.5px/1.8 var(--mono);
+  cursor: pointer;
+}
+.mcp-tool label input[type='checkbox'] {
+  accent-color: var(--accent);
+  flex: none;
+  margin: 0;
+}
+.mcp-tool .row small {
+  flex: none;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.mcp-tool .row > .select {
+  max-width: 42%;
+}
+.mcp-tool .row > .select select {
+  height: 28px;
+  padding-block: 4px;
+  min-width: 103px;
+  font-size: 12px;
+}
+.mcp-rules {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px 12px;
+  margin: 9px 0 4px;
+}
+.mcp-card fieldset {
+  border: 0;
+  min-width: 0;
+  margin: 10px 0;
+  padding: 0;
+}
+.mcp-card fieldset > label,
+.mcp-card .mcp-rules > label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 540;
+}
+.mcp-card .mcp-alias {
+  flex-direction: row;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--secondary);
+  margin-top: 8px;
+}
+.mcp-card .mcp-alias input {
+  flex: 1;
+  height: 30px;
+}
+.mcp-start {
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.mcp-start .grow {
+  font: 12px var(--mono);
+  color: var(--secondary);
+}
+.mcp-card.preview-mcp {
+  margin: 12px 0 6px;
+}
+@container (max-width:365px) {
+  .mcp-rules {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

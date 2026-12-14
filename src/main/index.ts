@@ -12,8 +12,8 @@ import { node } from '../shared/workflow.ts'
 import { compose, defaultsFor } from '../shared/prompts.ts'
 import { exportFile, loadDocuments, supported, documentBundle } from './materials.ts'
 import { readWebDocument } from './web-material.ts'
-import { openDingTalk, previewDingTalk } from './agents/dingtalk.ts'
-import { isAliDocs } from '../shared/dingtalk.ts'
+import { discoverMcp } from './agents/mcp-registry.ts'
+import { checkService, previewMcp } from './agents/mcp-client.ts'
 import { preview } from './changes.ts'
 import { install, installing, configureAgent, discoverModels } from './agents/install.ts'
 import { catalog } from '../shared/catalog.ts'
@@ -65,18 +65,13 @@ async function handle(req: Request): Promise<unknown> {
   )
     throw Error('隐藏测试不打开窗口')
   switch (req.cmd) {
-    case 'checkDingTalk': {
-      const client = await openDingTalk()
-      try {
-        return { mapped: client.mapped }
-      } finally {
-        client.close()
-      }
-    }
-    case 'readDingTalk':
-      return previewDingTalk(req.url)
+    case 'discoverMcp':
+      return discoverMcp()
+    case 'checkMcp':
+      return checkService(req.server)
+    case 'readMcp':
+      return previewMcp(req.url, req.server, req.rule)
     case 'readUrl':
-      if (isAliDocs(req.url)) throw Error('请通过钉钉 MCP 读取正文，避免把登录页当作需求。')
       return readWebDocument(req.url)
     case 'installSandbox':
       return engine.sandboxes.provision(req.value)
@@ -106,6 +101,8 @@ async function handle(req: Request): Promise<unknown> {
       await writeFile(target.filePath, bytes)
       return target.filePath
     }
+    case 'usage':
+      return db.usage(req.flow)
     case 'boot':
       return engine.snapshot(req.flow, !req.background)
     case 'newChat':

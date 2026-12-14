@@ -301,57 +301,24 @@
   font-size: 14px;
 }
 
-.ding-option {
-  border: 1px solid var(--border);
-  background: var(--side);
-  padding: 12px 14px;
-  border-radius: 10px;
-  margin: 10px 0;
-}
-.ding-option.enabled,
-.ding-notice.enabled {
-  background: color-mix(in srgb, var(--accent-bg) 46%, var(--surface));
-  border-color: color-mix(in srgb, var(--accent) 27%, var(--surface));
-}
-.ding-option .check-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-}
-.ding-tag {
-  padding: 2px 6px;
-  border-radius: 5px;
-  color: var(--accent-dark);
-  background: var(--accent-bg);
-  font-size: 11px;
-  font-weight: 600;
-}
-.ding-option p,
-.ding-summary {
+.mcp-summary {
   font-size: 12px;
-  line-height: 1.65;
-  overflow-wrap: anywhere;
-}
-.ding-ok {
-  color: var(--accent-dark);
-}
-.ding-option p:last-child {
-  margin-bottom: 0;
-}
-.ding-summary {
   display: flex;
   align-items: flex-start;
   gap: 8px;
   padding: 10px 0 12px;
   color: var(--secondary);
 }
-.ding-summary svg {
+.mcp-summary svg {
   flex: none;
   color: var(--accent);
   margin-top: 2px;
 }
-.ding-notice {
+.mcp-notice.enabled {
+  background: color-mix(in srgb, var(--accent-bg) 46%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 27%, var(--surface));
+}
+.mcp-notice {
   flex: none;
   margin: 12px var(--gutter) 0;
   padding: 10px 12px 7px;
@@ -361,23 +328,23 @@
   line-height: 1.45;
   font-size: 12px;
 }
-.ding-notice .row {
+.mcp-notice .row {
   gap: 6px;
   flex-wrap: wrap;
 }
-.ding-notice .row > svg {
+.mcp-notice .row > svg {
   color: var(--accent);
 }
-.ding-notice .text-action {
+.mcp-notice .text-action {
   font-size: 12px;
   padding: 0;
 }
-.ding-files {
+.mcp-files {
   margin-top: 4px;
   max-height: 82px;
   overflow-y: auto;
 }
-.ding-files button {
+.mcp-files button {
   display: flex;
   align-items: center;
   gap: 3px;
@@ -387,29 +354,29 @@
   text-align: left;
   font-size: 12px;
 }
-.ding-files button .grow {
+.mcp-files button .grow {
   color: var(--secondary);
   margin-right: 8px;
 }
-.ding-files button:hover span:last-of-type {
+.mcp-files button:hover span:last-of-type {
   text-decoration: underline;
 }
 
-.ding-article {
+.mcp-article {
   padding: 16px 18px;
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface);
 }
-.ding-article .markdown > :first-child {
+.mcp-article .markdown > :first-child {
   padding-right: 25px;
 }
-.ding-article .markdown table {
+.mcp-article .markdown table {
   max-width: 100%;
   overflow-x: auto;
   display: block;
 }
-.ding-article .markdown pre {
+.mcp-article .markdown pre {
   overflow-x: auto;
   max-width: 100%;
 }

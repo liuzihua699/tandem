@@ -1,9 +1,9 @@
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { Bot as BotIcon, ChevronDown, RefreshCcw, SlidersHorizontal } from 'lucide-react'
 import { agents, names } from '../shared/types'
 import type { Agent, Bot, AgentConfig, Settings } from '../shared/types'
 import { allBots, builtinBots, isBuiltin, profileName } from '../shared/bots'
-import { sandboxTools } from '../shared/dingtalk'
+import { sandboxTools } from '../shared/mcp'
 import { catalog } from '../shared/catalog'
 import { AgentIcon, api, useStudio, cn, IconButton, Select } from './ui'
 
@@ -44,8 +44,7 @@ export function SandboxSelect({
       {selected && (
         <small>
           使用「{selected.name}」的 {selected.skills.length + (selected.localSkills?.length ?? 0)} 项技能和{' '}
-          {sandboxTools(selected).length} 个托管 MCP{selected.dingTalk ? '（含钉钉只读）' : ''}
-          ，忽略节点及角色的附加技能。
+          {sandboxTools(selected).length} 个托管 MCP ，忽略节点及角色的附加技能。
         </small>
       )}
       {missing && <small className="red">此沙箱不可用。请选择其他环境，当前任务不会改用个人配置。</small>}
@@ -78,7 +77,6 @@ export function ModelField({
   const config = cfg || settings.agents[agent]
   const [found, set] = useState<{ agent: Agent; ids: string[] }>()
   const [busy, wait] = useState(false)
-  const list = useId()
   const models = [
     ...new Set(
       [
@@ -114,14 +112,14 @@ export function ModelField({
         value={value}
         placeholder={placeholder || (agent === 'dsh' ? '提供方/模型 ID 或留空' : '跟随 CLI 默认模型')}
         onChange={e => change(e.target.value)}
-        list={list}
+        autoComplete="off"
+        onKeyDown={e => {
+          if (e.key !== 'ArrowDown') return
+          e.preventDefault()
+          e.currentTarget.parentElement?.querySelector('select')?.showPicker()
+        }}
         disabled={disabled}
       />
-      <datalist id={list}>
-        {models.map(m => (
-          <option key={m} value={m} />
-        ))}
-      </datalist>
       <div className="model-menu" title="选择模型">
         <ChevronDown size={14} />
         <select

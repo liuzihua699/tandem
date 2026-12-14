@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import { names } from '../shared/types'
 import type { RunInfo, Run, Trace, Preview, ChangedFile } from '../shared/types'
-import { sandboxTools } from '../shared/dingtalk'
+import { sandboxTools } from '../shared/mcp'
 import { executor, isWrite, materialsFor, upstream } from '../shared/workflow'
 import { matt } from '../shared/prompts'
 import {

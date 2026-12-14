@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { constants, createReadStream } from 'node:fs'
 import { copyFile, lstat, mkdir, readFile, realpath, writeFile, rename } from 'node:fs/promises'
 import { resolve, join, dirname, isAbsolute, relative, sep } from 'node:path'
-import { gitBinary, gitEnv } from './changes.ts'
+import { gitBinary, gitEnv, gitPathOptions } from './changes.ts'
 import type { MergePreview } from '../shared/types.ts'
 
 type Snapshot = { root: string; tree: string; hashes: [string, string][] }
@@ -52,6 +52,7 @@ async function git(root: string, args: string[], input?: string, index?: string)
       [
         '--no-pager',
         '--literal-pathspecs',
+        ...gitPathOptions,
         '-c',
         'core.hooksPath=NUL',
         '-c',

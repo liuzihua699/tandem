@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Usage } from './Usage'
 import { usePins, pin } from './pins'
 import { ArchiveAction } from './Archive'
 import {
@@ -106,6 +107,7 @@ export function Workbench() {
             新建需求
           </Button>
         </header>
+        <Usage />
         <section className="demand-section">
           <div className="desk-filters">
             <div className="desk-tabs">

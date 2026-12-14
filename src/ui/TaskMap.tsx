@@ -1,4 +1,5 @@
-import { useEffect, useState, useRef } from 'react'
+import { useCanvasView } from './useCanvasView'
+import { useEffect, useState } from 'react'
 import {
   ReactFlow,
   Background,
@@ -132,10 +133,9 @@ function Task({ data: { ticket: t, relay } }: NodeProps<TaskNode>) {
 }
 const nodeTypes = { task: Task }
 export function TaskMap({ relay }: { relay: (id: string) => void }) {
-  const { flow: w } = useStudio()
+  const { flow: w, phase } = useStudio()
   const [pos, set] = useState<Record<string, XYPosition>>({})
-  const ref = useRef<HTMLDivElement>(null)
-  const { fitView, zoomIn, zoomOut } = useReactFlow()
+  const { zoomIn, zoomOut } = useReactFlow()
   const edges: Edge[] = w.tickets.flatMap(t =>
     t.after.map(d => {
       const ok = w.steps.filter(n => n.ticket === d).every(n => n.status === 'done')
@@ -189,17 +189,6 @@ export function TaskMap({ relay }: { relay: (id: string) => void }) {
       ignore = true
     }
   }, [signature])
-  const fit = () => void fitView({ padding: 0.15, minZoom: 0.1, maxZoom: 1.12 })
-  useEffect(() => {
-    if (!ref.current || !Object.keys(pos).length) return
-    const observer = new ResizeObserver(() => fit())
-    observer.observe(ref.current)
-    const timer = window.setTimeout(fit, 80)
-    return () => {
-      clearTimeout(timer)
-      observer.disconnect()
-    }
-  }, [pos])
   const nodes: TaskNode[] = w.tickets.map(t => ({
     id: t.id,
     type: 'task',
@@ -209,10 +198,13 @@ export function TaskMap({ relay }: { relay: (id: string) => void }) {
     data: { ticket: t, relay },
     ariaLabel: t.title,
   }))
+  const visible = Object.keys(pos).length ? nodes : []
+  const view = useCanvasView(w.id, phase, 'map', visible, pos)
   return (
-    <div className="canvas-view task-view" ref={ref}>
+    <div className="canvas-view task-view" ref={view.ref}>
       <ReactFlow<TaskNode>
-        nodes={Object.keys(pos).length ? nodes : []}
+        {...view.events}
+        nodes={visible}
         edges={edges}
         nodeTypes={nodeTypes}
         minZoom={0.1}
@@ -229,7 +221,7 @@ export function TaskMap({ relay }: { relay: (id: string) => void }) {
             <IconButton title="缩小" onClick={() => zoomOut()}>
               <Minus />
             </IconButton>
-            <IconButton title="适应画布" onClick={fit}>
+            <IconButton title="适应画布" onClick={view.fit}>
               <Maximize />
             </IconButton>
             <IconButton title="放大" onClick={() => zoomIn()}>

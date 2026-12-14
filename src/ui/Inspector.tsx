@@ -1,5 +1,5 @@
 import { DocumentsBar } from './Documents'
-import { dingTalkId } from '../shared/dingtalk'
+import { linkValue } from '../shared/mcp'
 import { confirmsDocuments, workspaceOf, materialsFor } from '../shared/workflow'
 import { useState, useEffect, useRef } from 'react'
 import {
@@ -110,11 +110,10 @@ export function Inspector() {
   }, [s.runId])
   const deps = blockers(w, s)
   const onAir = s.status === 'running'
-  const dingDocs =
-    s.kind === 'read' && !w.demo
-      ? materialsFor(w, s).filter(m => m.sourceType === 'link' && dingTalkId(m.url))
-      : []
-  const hasDingBox = settings.sandboxes.some(b => b.dingTalk)
+  const linkDocs =
+    s.kind === 'read' && !w.demo ? materialsFor(w, s).filter(m => m.sourceType === 'link' && m.url) : []
+  const linked = linkDocs.filter(m => box?.grants?.some(g => g.reader && linkValue(m.url!, g.reader))).length
+  const hasReader = settings.sandboxes.some(b => b.grants?.some(g => g.reader))
   return (
     <section className="inspector" aria-label="节点详情">
       <div className="inspector-heading">
@@ -173,28 +172,28 @@ export function Inspector() {
           </button>
         ))}
       </div>
-      {tab === 'chat' && !!dingDocs.length && !onAir && s.status !== 'done' && (
-        <div className={cn('ding-notice', box?.dingTalk && 'enabled')}>
+      {tab === 'chat' && !!linkDocs.length && !onAir && s.status !== 'done' && (
+        <div className={cn('mcp-notice', linked && 'enabled')}>
           <div className="row">
             <FileText size={15} />
             <b className="grow">
-              {dingDocs.length} 份钉钉文档 · {box?.dingTalk ? '运行时只读' : '仅有链接'}
+              {linkDocs.length} 份链接资料 · {linked ? linked + ' 份可通过 MCP 读取' : '未保存正文'}
             </b>
             <button
               className="text-action"
               onClick={() =>
                 open(
-                  hasDingBox && !box?.dingTalk
+                  hasReader && !linked
                     ? { name: 'assign', id: s.id }
                     : { name: 'settings', tab: 'sandboxes' },
                 )
               }
             >
-              {hasDingBox && !box?.dingTalk ? '选择沙箱' : '配置沙箱'}
+              {hasReader && !linked ? '选择沙箱' : '配置沙箱'}
             </button>
           </div>
-          <div className="ding-files">
-            {dingDocs.map(m => (
+          <div className="mcp-files">
+            {linkDocs.map(m => (
               <button key={m.id} title={m.name} onClick={() => open({ name: 'article', id: m.id })}>
                 <span className="grow ellipsis">{m.name}</span>
                 <span>查看并读取正文</span>

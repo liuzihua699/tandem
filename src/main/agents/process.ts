@@ -137,7 +137,7 @@ export function nativeCommand(path: string, args: string[]) {
     // Fixed, generated Codex overrides only. Keep the general model/argument allow-list intact.
     if (
       args[i - 1] === '-c' &&
-      /^mcp_servers\.dingtalk-doc\.(?:url=http:\/\/127\.0\.0\.1:\d{1,5}\/mcp|bearer_token_env_var=TANDEM_DINGTALK_SESSION_TOKEN|required=true)$/.test(
+      /^mcp_servers\.[a-zA-Z0-9_-]{1,48}\.(?:url=http:\/\/127\.0\.0\.1:\d{1,5}\/mcp|bearer_token_env_var=TANDEM_MCP_SESSION_TOKEN_\d{1,2}|required=true)$/.test(
         a,
       )
     )

@@ -7,12 +7,12 @@ import { dirname, join, resolve, delimiter } from 'node:path'
 import { defaults, agents } from '../src/shared/types.ts'
 mkdirSync('.local', { recursive: true })
 mkdirSync('artifacts', { recursive: true })
-const base = mkdtempSync(resolve('.local', 'dingdocs-'))
+const base = mkdtempSync(resolve('.local', 'mcp-discovery-'))
 const data = join(base, 'test-profile')
 const root = join(base, 'workspace')
 const home = join(base, 'cli-home')
 for (const dir of [data, root, home]) mkdirSync(dir)
-const url = 'https://alidocs.dingtalk.com/i/nodes/TestProduct01'
+const url = 'https://docs.example.test/wiki/TestProduct01'
 const box = {
   id: crypto.randomUUID(),
   name: '需求研读',
@@ -31,22 +31,37 @@ makeCLI(bin)
 makeCLI(home)
 writeFileSync(
   join(home, 'cli.cjs'),
+  "if(process.argv.includes('--version'))console.log('fake-codex 0.0.1');else process.exit(1)",
+)
+const registry = join(data, 'registry')
+mkdirSync(join(registry, '.codex'), { recursive: true })
+writeFileSync(
+  join(registry, '.codex', 'config.toml'),
   [
-    'const args=process.argv.slice(2)',
-    "if(args.includes('--version'))console.log('fake-codex 0.0.1')",
-    "else if(args.join(' ')==='mcp get dingtalk-doc --json')console.log(JSON.stringify({enabled:true,transport:{type:'stdio',command:'node',args:[require('node:path').join(__dirname,'service.cjs')],env:{DINGTALK_TEST:'fixture-private'}}}))",
-    'else process.exit(1)',
+    '[mcp_servers.team-wiki]',
+    'command = "node"',
+    'args = [' + JSON.stringify(join(home, 'service.cjs')) + ']',
+    'env = { WIKI_TEST = "fixture-private" }',
   ].join('\n'),
+)
+writeFileSync(
+  join(registry, '.claude.json'),
+  JSON.stringify({
+    mcpServers: {
+      issues: { type: 'http', url: 'https://example.invalid/private' },
+      design: { command: 'node', args: ['disabled.cjs'], disabled: true },
+    },
+  }),
 )
 writeFileSync(
   join(home, 'service.cjs'),
   [
-    "if(process.env.DINGTALK_TEST!=='fixture-private'||process.env.OPENAI_API_KEY)process.exit(1)",
+    "if(process.env.WIKI_TEST!=='fixture-private'||process.env.OPENAI_API_KEY)process.exit(1)",
     "require('node:readline').createInterface({input:process.stdin}).on('line',l=>{const q=JSON.parse(l);let result",
     "if(q.method==='initialize')result={capabilities:{tools:{}}}",
     "else if(q.method==='notifications/initialized')return",
-    "else if(q.method==='tools/list')result={tools:[{name:'get_document_content',inputSchema:{properties:{nodeId:{type:'string'}}}},{name:'write_document'}]}",
-    "else if(q.method==='tools/call'&&q.params.name==='get_document_content'&&q.params.arguments.nodeId==='TestProduct01')result={structuredContent:{success:true,title:'退款申请说明',nodeId:'TestProduct01',markdown:'## 退款申请\\n\\n支持部分退款，同一个申请只受理一次。'}}",
+    "else if(q.method==='tools/list')result={tools:[{name:'read_page',inputSchema:{properties:{pageId:{type:'string'}}}},{name:'edit_page'}]}",
+    "else if(q.method==='tools/call'&&q.params.name==='read_page'&&q.params.arguments.pageId==='TestProduct01')result={structuredContent:{success:true,title:'退款申请说明',pageId:'TestProduct01',markdown:'## 退款申请\\n\\n支持部分退款，同一个申请只受理一次。'}}",
     "else result={isError:true,content:[{type:'text',text:'403 fixture-private'}]}",
     "console.log(JSON.stringify({jsonrpc:'2.0',id:q.id,result}))})",
   ].join('\n'),
@@ -57,15 +72,15 @@ writeFileSync(
     "const fs=require('node:fs'),assert=require('node:assert/strict'),args=process.argv.slice(2)",
     "if(args.includes('--version')){console.log('test-codex 0.0.1');process.exit(0)}",
     "const text=fs.readFileSync(0,'utf8')",
-    'const token=process.env.TANDEM_DINGTALK_SESSION_TOKEN',
-    "assert.ok(!process.env.OPENAI_API_KEY&&!process.env.DINGTALK_TEST&&!text.includes('fixture-private'))",
-    "const url=args.find(a=>a.startsWith('mcp_servers.dingtalk-doc.url='))?.split('=')[1]",
+    'const token=process.env.TANDEM_MCP_SESSION_TOKEN_0',
+    "assert.ok(!process.env.OPENAI_API_KEY&&!process.env.WIKI_TEST&&!text.includes('fixture-private'))",
+    "const url=args.find(a=>a.startsWith('mcp_servers.team-wiki.url='))?.split('=')[1]",
     'async function main(){',
     "if(text.includes('仅链接，未读取正文')){",
-    "assert.ok(token&&url&&text.includes('get_document_content'))",
-    "assert.ok(args.includes('mcp_servers.dingtalk-doc.bearer_token_env_var=TANDEM_DINGTALK_SESSION_TOKEN'))",
+    "assert.ok(token&&url&&text.includes('read_page'))",
+    "assert.ok(args.includes('mcp_servers.team-wiki.bearer_token_env_var=TANDEM_MCP_SESSION_TOKEN_0'))",
     "if(!text.trim().endsWith('skip-read')){",
-    "const result=await(await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'get_document_content',arguments:{nodeId:'TestProduct01'}}})})).json()",
+    "const result=await(await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'read_page',arguments:{pageId:'TestProduct01'}}})})).json()",
     "assert.ok(result.result.content[0].text.includes('支持部分退款'))",
     '}',
     "}else {assert.ok(!token&&!url&&text.includes('支持部分退款'))}",
@@ -142,11 +157,17 @@ try {
   await p.getByPlaceholder(/希望为谁解决/).fill('明确部分退款规则与验收条件。')
   await click('添加网址')
   await field('资料网址').fill(url.replace('TestProduct01', 'Denied'))
-  await click('用钉钉 MCP 读取')
-  await dialog.locator('.red').filter({ hasText: '钉钉拒绝读取' }).waitFor()
+  const catalog = await call('discoverMcp')
+  assert.equal(catalog.services.length, 3)
+  assert.doesNotMatch(JSON.stringify(catalog), /private|service\.cjs|\.invalid|WIKI_TEST/)
+  await click('用 MCP 读取')
+  await click('检测工具', dialog)
+  await click('读取并预览', dialog)
+  await dialog.locator('.red').filter({ hasText: 'MCP 拒绝了访问' }).waitFor()
   assert.doesNotMatch(await dialog.innerText(), /fixture-private/)
   await field('资料网址').fill(url + '?from=share')
-  await click('用钉钉 MCP 读取')
+  await click('检测工具', dialog)
+  await click('读取并预览', dialog)
   await later(async () => (await field('资料正文').inputValue()).includes('支持部分退款'))
   await click('取消添加')
   await click('添加网址')
@@ -164,7 +185,7 @@ try {
     materials: [m],
   } = await state()
   assert.equal(m.sourceType, 'link')
-  assert.equal(m.url, url)
+  assert.equal(m.url, url + '?from=share')
   const execute = async (text = '读资料') => {
     const id = await call('run', { flow, id: 'read', text })
     const info = () => call('runInfo', { id })
@@ -172,22 +193,25 @@ try {
     const run = await info()
     assert.doesNotMatch(
       JSON.stringify(run),
-      /fixture-private|isolated-fixture-secret|TANDEM_DINGTALK_SESSION_TOKEN|127\.0\.0\.1:/,
+      /fixture-private|isolated-fixture-secret|TANDEM_MCP_SESSION_TOKEN_0|127\.0\.0\.1:/,
     )
     return run
   }
-  await p.locator('.ding-files button').first().waitFor()
-  await shot('81-ding-notice')
+  await p.locator('.mcp-files button').first().waitFor()
+  await shot('81-mcp-notice')
   await click('配置沙箱')
   await p.locator('[title="配置 需求研读"]').click()
-  await field('钉钉文档只读').check()
-  await click('检测钉钉 MCP')
-  await p.locator('.ding-ok').waitFor()
-  await p.locator('.ding-option').evaluate(el => el.scrollIntoView({ block: 'center' }))
-  await shot('82-ding-settings')
+  await click('检测工具')
+  await field('授权 read_page').check()
+  assert.equal(await field('read_page 权限').inputValue(), 'reader')
+  assert.equal(await field('传入内容').inputValue(), 'last')
+  await field('限定域名').fill('docs.example.test')
+  assert.equal(await field('授权 edit_page').isChecked(), false)
+  await p.locator('.mcp-card').evaluate(el => el.scrollIntoView({ block: 'center' }))
+  await shot('82-mcp-settings')
   await click('保存沙箱')
   await click('保存服务', dialog)
-  await later(async () => (await call('boot')).settings.sandboxes[0].dingTalk)
+  await later(async () => (await call('boot')).settings.sandboxes[0].grants?.[0].reader?.tool === 'read_page')
   assert.doesNotMatch(
     JSON.stringify((await call('boot')).settings),
     /fixture-private|isolated-fixture-secret/,
@@ -201,22 +225,22 @@ try {
   assert.equal((await state()).steps.find(s => s.id === 'read').bot.sandbox, box.id)
   const missed = await execute('skip-read')
   assert.equal(missed.status, 'error')
-  assert.match(missed.error, /未通过钉钉 MCP 读全/)
+  assert.match(missed.error, /未读全匹配 MCP/)
   const read = await execute()
   assert.equal(read.status, 'success', read.error)
-  assert.ok(read.events.some(e => e.title === '钉钉 MCP 已读取正文'))
+  assert.ok(read.events.some(e => e.title === 'MCP 已读取正文'))
   assert.doesNotMatch(read.prompt, /支持部分退款|from=share/)
   assert.equal((await state()).materials[0].sourceType, 'link')
   await call('change', { flow, data: { type: 'reopen', id: 'read' } })
-  await p.locator('.ding-files button').first().click()
-  await click('用钉钉 MCP 读取正文')
-  await dialog.locator('.ding-article h2').filter({ hasText: '退款申请' }).waitFor()
+  await p.locator('.mcp-files button').first().click()
+  await click('读取并预览')
+  await dialog.locator('.mcp-article h2').filter({ hasText: '退款申请' }).waitFor()
   assert.doesNotMatch(await dialog.innerText(), /未读取正文/)
-  await shot('83-ding-preview')
+  await shot('83-mcp-preview')
   await click('放弃预览')
   assert.equal((await state()).materials[0].sourceType, 'link')
-  await p.locator('.ding-files button').first().click()
-  await click('用钉钉 MCP 读取正文')
+  await p.locator('.mcp-files button').first().click()
+  await click('读取并预览')
   await click('保存正文')
   await click('确认保存', dialog)
   await dialog.waitFor({ state: 'hidden' })
@@ -228,18 +252,18 @@ try {
   const saved = await execute()
   assert.equal(saved.status, 'success', saved.error)
   assert.match(saved.prompt, /支持部分退款/)
-  assert.ok(!saved.events.some(e => e.title === '钉钉 MCP 已读取正文'))
+  assert.ok(!saved.events.some(e => e.title === 'MCP 已读取正文'))
   assert.doesNotMatch(
     readFileSync(join(boxDir, 'home', '.codex', 'config.toml'), 'utf8'),
-    /dingtalk-doc|fixture-private|TANDEM_DINGTALK|127\.0\.0\.1/,
+    /team-wiki|fixture-private|TANDEM_MCP|127\.0\.0\.1/,
   )
   await hidden()
   assert.deepEqual(errors, [])
   console.log(
-    'PASS · hidden DingTalk intake, denied document, sandbox consent and binding, mandatory MCP evidence, snapshot preview/cancel/save, no fallback or persisted session',
+    'PASS · local MCP discovery, hidden intake, denied document, sandbox consent and binding, mandatory MCP evidence, snapshot preview/cancel/save, no fallback or persisted session',
   )
 } catch (e) {
-  await shot('ding-failed').catch(() => {})
+  await shot('mcp-failed').catch(() => {})
   console.error(
     errors,
     (

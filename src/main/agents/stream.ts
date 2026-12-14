@@ -15,6 +15,7 @@ export class Stream {
   agent: Agent
   emit: (e: Trace) => void
   session?: string
+  private model?: string
   private last = ''
   private failure = ''
   private completed = false
@@ -35,6 +36,20 @@ export class Stream {
     if (!clean) return
     this.stderr = (this.stderr + '\n' + clean).slice(-3500)
     this.event('warning', summary(clean), clean)
+  }
+  private usage(raw: unknown, model: unknown = this.model, scope: 'step' | 'run' = 'step') {
+    const id =
+      typeof model === 'string' && model.length <= 140 && /^[\w./:@+-]+$/.test(model)
+        ? cleanLog(model)
+        : undefined
+    this.emit({
+      kind: 'usage',
+      title: 'Token 用量',
+      at: Date.now(),
+      detail: cleanLog(show(raw)),
+      model: id,
+      usageScope: scope,
+    })
   }
   private message(text: string) {
     this.delta = ''
@@ -108,7 +123,7 @@ export class Stream {
             .join('')
         : m.content
       if (typeof content === 'string') this.message(content)
-      if (m.usage) this.event('usage', 'Token 用量', m.usage)
+      if (m.usage) this.usage(m.usage, m.model)
     }
     if (e.type === 'agent_end') this.completed = !e.willRetry
     if (e.type === 'agent_settled' && e.aborted) this.fail('Pi 中断')
@@ -117,6 +132,7 @@ export class Stream {
   private gemini(e: any) {
     if (e.type === 'init') {
       this.open(e.session_id)
+      this.model = e.model
       this.event('status', 'Gemini CLI 就绪', e.model)
     }
     if (e.type === 'message' && e.role === 'assistant' && typeof e.content === 'string') {
@@ -141,7 +157,7 @@ export class Stream {
       )
     if (e.type === 'error' && e.severity !== 'warning') this.fail(e.message || 'Gemini CLI 执行失败')
     if (e.type === 'result') {
-      if (e.stats) this.event('usage', 'Token 用量', e.stats)
+      if (e.stats) this.usage(e.stats, this.model, 'run')
       if (e.status !== 'success') return this.fail(e.error?.message || 'Gemini CLI 没有正常结束')
       this.last = ''
       this.message(this.fragments || e.response)
@@ -164,7 +180,7 @@ export class Stream {
         this.event('result', t.error ? '工具返回错误' : '工具执行完毕', t.output ?? t.error, p.callID)
     }
     if (e.type === 'step_finish' || e.type === 'step.finish') {
-      if (p.tokens) this.event('usage', 'Token 用量', p.tokens)
+      if (p.tokens) this.usage({ ...p.tokens, total_cost_usd: p.cost }, p.modelID ?? e.modelID)
       if (this.fragments) this.message(this.fragments)
       this.completed =
         !!this.fragments.trim() && ['stop', 'end_turn', 'completed'].includes(p.reason || e.reason)
@@ -187,7 +203,15 @@ export class Stream {
         d.toolCallId,
       )
     if (e.type === 'assistant.usage')
-      this.event('usage', 'Token 用量', { inputTokens: d.inputTokens, outputTokens: d.outputTokens })
+      this.usage(
+        {
+          inputTokens: d.inputTokens,
+          outputTokens: d.outputTokens,
+          cacheReadTokens: d.cacheReadTokens,
+          cacheWriteTokens: d.cacheWriteTokens,
+        },
+        d.model,
+      )
     if (e.type === 'session.error' || e.type === 'error') this.fail(d.message || 'Copilot 执行失败')
     if (['session.idle', 'session.shutdown', 'result'].includes(e.type)) {
       if (
@@ -215,7 +239,7 @@ export class Stream {
         break
       case 'turn.completed':
         this.completed = true
-        if (e.usage) this.event('usage', 'Token 用量', e.usage)
+        if (e.usage) this.usage(e.usage, e.model)
         break
       case 'turn.failed':
         this.fail(e.error?.message || e.message || 'Codex 执行失败')
@@ -271,11 +295,13 @@ export class Stream {
         this.delta = ''
       }
     }
-    if (e.type === 'system' && e.subtype === 'init')
+    if (e.type === 'system' && e.subtype === 'init') {
+      this.model = e.model
       this.event('status', this.agent === 'qwen' ? 'Qwen Code 就绪' : 'Claude Code 就绪', {
         model: e.model,
         tools: e.tools,
       })
+    }
     if (e.type === 'assistant' || e.type === 'user') {
       const blocks = e.message?.content
       if (!Array.isArray(blocks)) return
@@ -288,7 +314,12 @@ export class Stream {
     }
     if (e.type === 'result') {
       this.completed = true
-      if (e.usage) this.event('usage', 'Token 用量', e.usage)
+      if (e.usage)
+        this.usage(
+          { ...e.usage, total_cost_usd: e.total_cost_usd ?? e.usage.total_cost_usd },
+          e.model ?? this.model,
+          'run',
+        )
       if (e.permission_denials?.length) this.event('warning', '有操作未获权限', e.permission_denials)
       if (e.is_error || (e.subtype && e.subtype !== 'success'))
         this.fail(e.result || show(e.errors) || e.subtype)
@@ -309,13 +340,14 @@ export class Stream {
       case 'status':
         if (e.phase === 'turn_start') this.event('status', '开始处理')
         if (e.phase === 'step_start') this.event('status', '执行步骤 ' + (e.step ?? ''))
-        if (e.usage) this.event('usage', 'Token 用量', e.usage)
+        if (e.usage) this.usage(e.usage, e.model, e.phase === 'turn_end' ? 'run' : 'step')
         if (e.reason === 'error') this.diagnostic('DSH 报告错误')
         break
       case 'text':
         this.message(e.text)
         break
       case 'final':
+        if (e.usage) this.usage(e.usage, e.model, 'run')
         this.completed = true
         this.last = e.text || ''
         this.message(e.text)
