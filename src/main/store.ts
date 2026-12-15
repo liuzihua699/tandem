@@ -1,3 +1,4 @@
+import type { Records } from '../shared/issues.ts'
 import { usageForRun } from './agents/usage.ts'
 import type { UsageRow } from '../shared/usage.ts'
 import { mkdirSync } from 'node:fs'
@@ -30,20 +31,25 @@ export class Store {
   constructor(path: string, options: { fixtures?: boolean } = {}) {
     this.fixtures = !!options.fixtures
     this.db = new DatabaseSync(path)
-    // Older clients cannot enforce model routes. Back up all committed pages including the WAL.
+    // Older clients cannot distinguish private Issue discussions from normal chats. Include the WAL in the backup.
     const version = Number(this.db.prepare('PRAGMA user_version').get()?.user_version || 0)
-    if (version > 5) throw Error('本机数据来自更新版本的 Tandem，请使用新版打开。')
+    if (version > 6) throw Error('本机数据来自更新版本的 Tandem，请使用新版打开。')
     if (
       path !== ':memory:' &&
       this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='flows'").get() &&
-      version < 5
+      version < 6
     ) {
       const backups = join(dirname(path), 'backups')
       mkdirSync(backups, { recursive: true })
       this.db
         .prepare('VACUUM INTO ?')
         .run(
-          join(backups, (version < 4 ? 'studio-before-1.4-' : 'studio-before-1.8-') + Date.now() + '.sqlite'),
+          join(
+            backups,
+            (version < 4 ? 'studio-before-1.4-' : version < 5 ? 'studio-before-1.8-' : 'studio-before-1.9-') +
+              Date.now() +
+              '.sqlite',
+          ),
         )
     }
     this.db.exec(`
@@ -61,7 +67,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS usage_lookup ON traces(run,num)
         WHERE json_valid(data) AND json_extract(data,'$.kind')='usage';
     `)
-    if (version < 5)
+    if (version < 6)
       this.atomic(() => {
         if (version < 3) {
           const settings = this.settings
@@ -78,7 +84,7 @@ export class Store {
             this.save(flow)
           }
         }
-        this.db.exec('PRAGMA user_version=5')
+        this.db.exec('PRAGMA user_version=6')
       })
     for (const info of this.list()) {
       // Archived work has no running jobs or active permissions to reset at startup.
@@ -171,6 +177,16 @@ export class Store {
       }
       if (enrollment) this.setOption('gateway/' + enrollment.id, enrollment.sealed)
       this.settings = s
+    })
+  }
+  issueRecords(): Records {
+    const raw = this.option('developer')
+    return raw ? decode<Records>(raw) : { items: [], discussions: [], links: [] }
+  }
+  saveIssues(data: Records, demand?: Workflow) {
+    this.atomic(() => {
+      if (demand) this.save(demand)
+      this.setOption('developer', JSON.stringify(data))
     })
   }
   get last() {

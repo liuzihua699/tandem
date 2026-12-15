@@ -274,14 +274,18 @@ export function Project() {
       onClose={close}
       footer={
         <>
-          <Button
-            className="subtle danger-link"
-            disabled={w.steps.some(n => n.status === 'running')}
-            onClick={erase}
-          >
-            <Trash2 size={14} />
-            删除工作流
-          </Button>
+          {w.issue ? (
+            <span className="issue-archive-hint">已关联 Issue #{w.issue}，可归档保留记录</span>
+          ) : (
+            <Button
+              className="subtle danger-link"
+              disabled={w.steps.some(n => n.status === 'running')}
+              onClick={erase}
+            >
+              <Trash2 size={14} />
+              删除工作流
+            </Button>
+          )}
           <span className="grow" />
           <Button onClick={close}>取消</Button>
           <Button

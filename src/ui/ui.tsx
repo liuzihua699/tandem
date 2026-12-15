@@ -180,7 +180,8 @@ export type Overlay =
 export type Confirmation = { title: string; body: string; ok?: string; danger?: boolean }
 export type State = Snapshot & {
   flow: Workflow
-  surface: 'home' | 'flow' | 'chat' | 'compose' | 'archive' | 'designer'
+  surface: 'home' | 'flow' | 'chat' | 'compose' | 'archive' | 'designer' | 'issues'
+  showIssues: (number?: number) => void
   showArchive: () => void
   archive: (id: string) => Promise<void>
   restore: (id: string, navigate?: boolean) => Promise<void>

@@ -1,3 +1,4 @@
+import { issueCommand } from './issues.ts'
 import { z } from 'zod'
 import { sourceProblem } from './sources.ts'
 import { grantSchema, registrationSchema, readerSchema, uniqueReaderDomains } from './mcp.ts'
@@ -488,6 +489,8 @@ const materialFields = {
 const materialsSchema = z.array(z.object(materialFields)).max(101)
 export type Source = z.infer<typeof materialsSchema>[number]
 export type Workflow = ProjectInput & {
+  issueRoom?: boolean
+  issue?: number
   archivedAt?: number
   chat?: { bound: boolean }
   id: string
@@ -514,6 +517,8 @@ export type Workflow = ProjectInput & {
   writeAllowed: boolean
 }
 export type Summary = {
+  issueRoom?: boolean
+  issue?: number
   attentionLabel?: string
   archivedAt?: number
   chat?: boolean
@@ -678,6 +683,7 @@ export type Notice =
   | { kind: 'refresh'; flow?: string }
   | { kind: 'trace'; flow: string; node: string; runId: string; event: Trace }
 export const requestSchema = z.discriminatedUnion('cmd', [
+  z.strictObject({ cmd: z.literal('issues'), action: issueCommand }),
   z.strictObject({ cmd: z.literal('usage'), flow: id.optional() }),
   z.strictObject({ cmd: z.literal('discoverMcp') }),
   z.strictObject({ cmd: z.literal('checkMcp'), server: registrationSchema }),

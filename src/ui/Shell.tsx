@@ -3,6 +3,8 @@ import { useState, useEffect } from 'react'
 import { usePins } from './pins'
 import { ArchiveAction } from './Archive'
 import {
+  CircleDot,
+  GitPullRequest,
   PanelLeft,
   Pin,
   LayoutDashboard,
@@ -86,14 +88,26 @@ export function Titlebar({
       ) : (
         surface !== 'home' && (
           <span className="crumb-label ellipsis">
-            {surface === 'chat' ? w.name : surface === 'archive' ? '归档' : '新对话'}
+            {surface === 'chat'
+              ? w.name
+              : surface === 'archive'
+                ? '归档'
+                : surface === 'issues'
+                  ? '开发者'
+                  : '新对话'}
           </span>
         )
       )}
       <div className="grow" />
       <button
         className="search-btn"
-        title={surface === 'archive' && archives.length ? '搜索归档' : '搜索工作台'}
+        title={
+          surface === 'issues'
+            ? '搜索 Issue'
+            : surface === 'archive' && archives.length
+              ? '搜索归档'
+              : '搜索工作台'
+        }
         onClick={onSearch}
       >
         <Search size={15} />
@@ -119,7 +133,19 @@ export function Titlebar({
 }
 
 export function Sidebar({ collapsed }: { collapsed: boolean }) {
-  const { surface, home, newChat, flow: w, open, summaries, chats, archives, showArchive, sync } = useStudio()
+  const {
+    surface,
+    home,
+    newChat,
+    flow: w,
+    open,
+    summaries,
+    chats,
+    archives,
+    showArchive,
+    showIssues,
+    sync,
+  } = useStudio()
   const [query, setQuery] = useState('')
   const [showChat, setChat] = useState(true)
   const [showNeeds, setNeeds] = useState(true)
@@ -262,6 +288,16 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
       )}
       <nav className="sidebar-bottom">
         <button
+          className={cn('nav-row', surface === 'issues' && 'selected')}
+          aria-current={surface === 'issues' ? 'page' : undefined}
+          title="Issue 工作台"
+          aria-label="Issue 工作台"
+          onClick={() => showIssues()}
+        >
+          <GitPullRequest size={17} />
+          <span>Issue 工作台</span>
+        </button>
+        <button
           className={cn('nav-row', surface === 'archive' && 'selected')}
           title="归档"
           aria-label="归档"
@@ -286,7 +322,7 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
 }
 
 export function ProjectNav() {
-  const { flow: w, page, changePage, runs, open } = useStudio()
+  const { flow: w, page, changePage, runs, open, showIssues } = useStudio()
   const buttons: [Page, string, typeof Files, number?][] = [
     ['canvas', '工作流', Workflow],
     ['delivery', '交付总览', SquareStack],
@@ -309,6 +345,16 @@ export function ProjectNav() {
         </button>
       ))}
       <span className="grow" />
+      {w.issue && (
+        <button
+          className="nav-row issue-jump"
+          onClick={() => showIssues(w.issue)}
+          title="返回 Issue 工作台，查看认领和 PR"
+        >
+          <CircleDot size={14} />
+          Issue #{w.issue}
+        </button>
+      )}
       {!w.demo && (
         <IconButton title="打开工程目录" onClick={() => api({ cmd: 'open', what: 'project', flow: w.id })}>
           <FolderOpen size={16} />

@@ -4,6 +4,7 @@ import { AlertTriangle, CheckCircle2, RefreshCcw } from 'lucide-react'
 import type { Snapshot, Workflow, Action, ChatInput } from '../shared/types'
 import { isWrite, node, blockers, stagesOf, createFlow } from '../shared/workflow'
 import { blank } from '../shared/templates'
+import { IssueWorkbench } from './Issues'
 import { ArchiveView } from './Archive'
 import { Studio, api, Button, cn, Modal, nextStep } from './ui'
 import type { Tab, Page, PhaseFilter, Overlay, Confirmation, State } from './ui'
@@ -29,6 +30,7 @@ import './usage.css'
 import './mcp.css'
 import './tasks.css'
 import './resolution.css'
+import './issues.css'
 import { taskGraph } from '../shared/task-graph'
 
 // Shared UI context for an empty workspace. The main process never stores or runs this view.
@@ -37,6 +39,7 @@ type NoticeBar = { text: string; error: boolean; undo?: () => Promise<void> }
 function App() {
   const [snap, setSnap] = useState<Snapshot>()
   const [surface, setSurface] = useState<State['surface']>('home')
+  const [issueFocus, setIssueFocus] = useState<number>()
   const [pendingChat, prepare] = useState<ChatInput>()
   const [composeKey, bump] = useState(0)
   const [phaseState, setPhase] = useState<PhaseFilter>(0)
@@ -275,6 +278,13 @@ function App() {
     ...snap,
     flow,
     surface,
+    showIssues: number => {
+      showSetup(null)
+      open(null)
+      setWide(false)
+      setIssueFocus(number)
+      setSurface('issues')
+    },
     showArchive: () => {
       showSetup(null)
       open(null)
@@ -358,6 +368,8 @@ function App() {
           <Sidebar collapsed={collapsed} />
           {surface === 'home' ? (
             <Workbench />
+          ) : surface === 'issues' ? (
+            <IssueWorkbench focus={issueFocus} searchRef={archiveSearch} />
           ) : surface === 'archive' ? (
             <ArchiveView searchRef={archiveSearch} />
           ) : surface === 'compose' || surface === 'chat' ? (
