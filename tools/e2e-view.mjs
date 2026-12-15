@@ -86,6 +86,15 @@ const view = async () => {
     return [m.a, (w / 2 - m.e) / m.a, (h / 2 - m.f) / m.a]
   })
 }
+// Hidden Electron windows can deliver animation frames a second apart. Wait for the actual transform.
+const waitForZoomIn = previous =>
+  p.waitForFunction(
+    z =>
+      new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.react-flow__viewport')).transform).a >
+      z,
+    previous,
+    { polling: 30 },
+  )
 const same = (actual, expected) =>
   actual.forEach((n, i) =>
     assert.ok(Math.abs(n - expected[i]) < (i ? 0.1 : 0.001), JSON.stringify({ actual, expected })),
@@ -173,6 +182,7 @@ try {
   await phase('开发任务')
   same(await view(), base)
   await p.locator('[title="放大"]').click()
+  await waitForZoomIn(base[0])
   const toolbar = await view()
   assert.ok(toolbar[0] > base[0])
   await phase('需求对齐')
@@ -181,12 +191,7 @@ try {
   const pane = await p.locator('.canvas-view').boundingBox()
   await p.mouse.move(pane.x + pane.width * 0.6, pane.y + pane.height * 0.6)
   await p.mouse.wheel(0, -210)
-  await p.waitForFunction(
-    z =>
-      new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.react-flow__viewport')).transform).a >
-      z,
-    toolbar[0],
-  )
+  await waitForZoomIn(toolbar[0])
   await phase('需求对齐')
   await phase('开发任务')
   assert.ok((await view())[0] > toolbar[0])
