@@ -63,6 +63,8 @@ export function proposal(raw: string): Ticket[] {
     agent: undefined,
     model: undefined,
     sandbox: undefined,
+    sourceId: undefined,
+    profileId: undefined,
     bot: undefined,
   }))
 }

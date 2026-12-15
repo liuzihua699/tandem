@@ -139,7 +139,7 @@ export class AgentSandboxes {
     writeOwned(manifest, JSON.stringify({ agent: box.agent, folder, version: catalog[box.agent].version }))
     return p
   }
-  open(box: Sandbox, expected: Agent = box.agent) {
+  open(box: Sandbox, expected: Agent = box.agent, purpose: 'execute' | 'catalog' = 'execute') {
     if (box.agent !== expected) throw Error('所选沙箱与 Agent 不一致，请重新分配 Bot')
     const { dir, env, tools, manifest } = this.paths(box)
     const failure = '未找到独立安装的 CLI，请重新配置沙箱。不会改用个人环境。'
@@ -162,7 +162,7 @@ export class AgentSandboxes {
     if (!existsSync(executable)) throw Error(failure)
     inside(dir, executable)
     const config: AgentConfig = { host: 'native', executable, model: '', distro: '' }
-    if (box.agent === 'codex') writeCodexProfile(env, box)
+    if (purpose === 'execute' && box.agent === 'codex') writeCodexProfile(env, box)
     return { env, config, dir }
   }
   async check(box: Sandbox, agent: Agent = box.agent) {

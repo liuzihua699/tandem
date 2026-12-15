@@ -45,7 +45,7 @@ export const output = (s: Step) => (s.stale ? '' : (latest(s)?.content ?? ''))
 export const isManual = (s: Step) => ['manual', 'meeting', 'sign', 'accept'].includes(s.kind)
 export const isWrite = (s: Step) => s.kind === 'test' || s.kind === 'build' || !!s.write
 export const executor = (w: Workflow, s: Step): Runner =>
-  w.demo ? 'demo' : (s.bot?.agent ?? s.agent ?? w.agent ?? 'codex')
+  w.demo ? 'demo' : (s.bot?.agent ?? s.agent ?? w.agent ?? defaults.defaultAgent)
 export const workspaceOf = (w: Workflow, s: Step) => s.extraRoot || w.root
 export const sandboxOf = (s: Step) => s.bot?.sandbox ?? s.sandbox
 export const effectiveModel = (a: Runner, s: Step, model: string) =>
@@ -829,7 +829,8 @@ export function change(w: Workflow, op: Action, settings: Settings = defaults) {
             item.status !== 'running' &&
             item.status !== 'done')
         ) {
-          if (w.chat) Object.assign(item, assignment(op.bot, op.agent, op.model, op.sandbox))
+          if (w.chat)
+            Object.assign(item, assignment(op.bot, op.agent, op.model, op.sandbox, op.sourceId, op.profileId))
           else bindNode(item, settings, op)
         }
       break

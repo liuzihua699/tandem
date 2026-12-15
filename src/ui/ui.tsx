@@ -145,7 +145,13 @@ export type Overlay =
   | { name: 'designer'; id: string; graph: Blueprint }
   | { name: 'new'; template?: string }
   | { name: 'documents'; confirmId?: string }
-  | { name: 'settings'; tab?: 'agents' | 'desktop' | 'profiles' | 'bots' | 'sandboxes'; agent?: Agent }
+  | {
+      name: 'settings'
+      tab?: 'agents' | 'desktop' | 'profiles' | 'bots' | 'sandboxes' | 'sources' | 'personas'
+      agent?: Agent
+      sandbox?: string
+      pickSource?: (v: import('../shared/types').ModelSource) => void
+    }
   | { name: 'skills'; skill?: Skill }
   | {
       name:

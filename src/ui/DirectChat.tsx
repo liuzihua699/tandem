@@ -21,6 +21,7 @@ import {
 import type { ChatInput, Trace, Run } from '../shared/types'
 import { names } from '../shared/types'
 import { cautious } from '../shared/catalog'
+import { execution, problemWithChoice } from '../shared/execution'
 import { BindingFields } from './Agents'
 import type { Binding } from './Agents'
 import { Button, IconButton, api, cn, useStudio, Markdown, CopyButton, AgentIcon, time } from './ui'
@@ -48,12 +49,20 @@ export function DirectChat({ fresh, initial }: { fresh: boolean; initial?: ChatI
   const s = fresh ? undefined : w.steps[0]
   const [choice, update] = useState<Binding>(
     s
-      ? { bot: s.bot, agent: s.agent || settings.defaultAgent, model: s.model, sandbox: s.sandbox }
-      : initial || { agent: settings.defaultAgent },
+      ? {
+          bot: s.bot,
+          agent: s.agent || settings.defaultAgent,
+          model: s.model,
+          sandbox: s.sandbox,
+          sourceId: s.sourceId,
+          profileId: s.profileId,
+        }
+      : initial || {},
   )
   const [root, folder] = useState(s ? (w.chat?.bound ? w.root : '') : initial?.root || '')
   const [write, allow] = useState<boolean>(!!(s?.write ?? initial?.write))
   const [edit, setEdit] = useState(fresh)
+  const [pendingBinding, markBinding] = useState(false)
   const [editing, rename] = useState(false)
   const [title, setTitle] = useState(fresh ? '新对话' : w.name)
   const [showEvents, events] = useState(false)
@@ -64,9 +73,9 @@ export function DirectChat({ fresh, initial }: { fresh: boolean; initial?: ChatI
   const list = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const sticky = useRef(true)
-  const agent = choice.bot?.agent || choice.agent || settings.defaultAgent
-  const box = choice.bot?.sandbox ?? choice.sandbox
-  const model = choice.bot?.model ?? choice.model ?? (box ? '' : settings.agents[agent].model)
+  const { agent, model, sandbox: box, sourceId, profileId } = execution(settings, choice)
+  const binding = { bot: choice.bot, agent, model, sandbox: box, sourceId, profileId }
+  const selectedSource = settings.sources.find(s => s.id === sourceId)
   const running = s?.status === 'running'
   const latest = runs.find(r => r.id === runId) ?? runs[0]
   const msgs = s?.messages.filter(m => m.role !== 'notice') || []
@@ -115,6 +124,11 @@ export function DirectChat({ fresh, initial }: { fresh: boolean; initial?: ChatI
   async function submit(text = prompt) {
     const message = text.trim()
     if (busy || running || !message) return
+    const issue = problemWithChoice(settings, choice)
+    if (issue) {
+      setEdit(true)
+      return toast(issue, true)
+    }
     wait(true)
     sticky.current = true
     let thread = fresh ? '' : w.id
@@ -132,19 +146,20 @@ export function DirectChat({ fresh, initial }: { fresh: boolean; initial?: ChatI
           return
         thread = await api<string>({
           cmd: 'newChat',
-          data: { ...choice, agent, root, write: !!root && write },
+          data: { ...binding, root, write: !!root && write },
         })
         if (root && write) await api({ cmd: 'change', flow: thread, data: { type: 'write', allow: true } })
         await api({ cmd: 'run', flow: thread, id: 'dialog', text: message })
         set('')
         await sync(thread, true)
       } else if (s) {
-        if (edit) {
+        if (pendingBinding) {
           await api({
             cmd: 'change',
             flow: w.id,
-            data: { type: 'assign', id: s.id, bot: choice.bot, agent, model: choice.model, sandbox: box },
+            data: { type: 'assign', id: s.id, ...binding },
           })
+          markBinding(false)
           await sync()
         }
         if (await exec(s.id, message)) {
@@ -232,7 +247,7 @@ export function DirectChat({ fresh, initial }: { fresh: boolean; initial?: ChatI
               </Button>
               <IconButton
                 title="沿用配置新建对话"
-                onClick={() => newChat({ ...choice, agent, root, write: false })}
+                onClick={() => newChat({ ...binding, root, write: false })}
               >
                 <MessageSquarePlus size={16} />
               </IconButton>
@@ -270,7 +285,7 @@ export function DirectChat({ fresh, initial }: { fresh: boolean; initial?: ChatI
                       <b>{m.role === 'ai' ? r?.bot?.name || (m.agent && names[m.agent]) : '我'}</b>
                       <small>
                         {m.role === 'ai' && r
-                          ? [r.bot && names[r.agent], r.model].filter(Boolean).join(' · ')
+                          ? [r.bot && names[r.agent], r.sourceName, r.model].filter(Boolean).join(' · ')
                           : ''}
                       </small>
                       <small>{time(m.at)}</small>
@@ -321,7 +336,16 @@ export function DirectChat({ fresh, initial }: { fresh: boolean; initial?: ChatI
         <div className={cn('direct-foot', fresh && 'fresh')}>
           {edit && (
             <div className="direct-options">
-              <BindingFields inherit={false} value={choice} update={update} modelLabel="聊天模型" compact />
+              <BindingFields
+                inherit={false}
+                value={choice}
+                update={next => {
+                  update(next)
+                  markBinding(true)
+                }}
+                modelLabel="聊天模型"
+                compact
+              />
               {fresh && (
                 <div className="row choose-root">
                   <Button className="small" onClick={pick}>
@@ -379,7 +403,7 @@ export function DirectChat({ fresh, initial }: { fresh: boolean; initial?: ChatI
             <div className="row">
               <button
                 className="agent-toggle"
-                disabled={running}
+                disabled={running || busy}
                 onClick={() => setEdit(!edit)}
                 title="更换 Bot、Agent 或模型"
               >
@@ -388,6 +412,7 @@ export function DirectChat({ fresh, initial }: { fresh: boolean; initial?: ChatI
                   {name}
                   {choice.bot ? ' · ' + names[agent] : ''}
                   {model ? ' / ' + model : ''}
+                  {sourceId && ' · ' + (selectedSource?.name ?? '来源不可用')}
                   {box && ' · 沙箱 ' + (settings.sandboxes.find(b => b.id === box)?.name ?? '不可用')}
                 </span>
                 <ChevronDown size={13} />

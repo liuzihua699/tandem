@@ -219,3 +219,66 @@ test('模板画布只保存合规的编排定义，不依赖需求或对话', t 
     false,
   )
 })
+
+test('1.7 数据升级会备份一次，原有显式 Codex Bot 不改绑，其他内置职责从工作台取值', () => {
+  const root = mkdtempSync(join(tmpdir(), 'tandem-profiles-upgrade-'))
+  const path = join(root, 'studio.sqlite')
+  const seed = new Store(path)
+  const old = engine(seed)
+  const work = seed.get(old.create(project).id)
+  const legacy = {
+    ...seed.settings,
+    personas: undefined,
+    sources: undefined,
+    defaultAgent: 'pi',
+    profiles: [{ id: 'legacy', name: '常用配置', agent: 'codex', model: 'legacy-model' }],
+    bots: [
+      {
+        id: 'builtin-review',
+        name: '审查',
+        role: '审查员',
+        instructions: '旧版指令',
+        agent: 'codex',
+        model: 'legacy-model',
+        profile: '常用配置',
+        profileId: 'legacy',
+      },
+    ],
+  }
+  seed.close()
+  const prev = new DatabaseSync(path)
+  prev
+    .prepare('INSERT OR REPLACE INTO configs (id,data) VALUES (?,?)')
+    .run('settings', JSON.stringify(legacy))
+  prev.exec('PRAGMA user_version=4')
+  prev.close()
+  const upgraded = new Store(path)
+  const now = engine(upgraded)
+  try {
+    assert.deepEqual(upgraded.get(work.id), work)
+    assert.deepEqual(upgraded.settings.sources, [])
+    assert.deepEqual(upgraded.settings.personas, [])
+    assert.equal(upgraded.settings.bots[0].instructions, '旧版指令')
+    assert.equal(upgraded.settings.bots[0].agent, 'codex')
+    assert.equal(upgraded.settings.bots[0].profileId, 'legacy')
+    assert.equal(upgraded.get(now.create(project).id).steps.find(s => s.id === 'read')?.agent, 'pi')
+  } finally {
+    upgraded.close()
+  }
+  const second = new Store(path)
+  second.close()
+  const backups = readdirSync(join(root, 'backups'))
+  assert.equal(backups.length, 1)
+  assert.match(backups[0], /^studio-before-1\.8-/)
+  const original = new DatabaseSync(join(root, 'backups', backups[0]), { readOnly: true })
+  try {
+    assert.equal(original.prepare('PRAGMA user_version').get()?.user_version, 4)
+    assert.equal(original.prepare('PRAGMA integrity_check').get()?.integrity_check, 'ok')
+    assert.equal(
+      original.prepare('SELECT data FROM configs WHERE id=?').get('settings')?.data,
+      JSON.stringify(legacy),
+    )
+  } finally {
+    original.close()
+  }
+})

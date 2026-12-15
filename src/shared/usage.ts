@@ -10,7 +10,17 @@ export type Meter = {
 }
 export type UsageRow = Pick<
   RunInfo,
-  'id' | 'flow' | 'title' | 'node' | 'model' | 'start' | 'end' | 'status'
+  | 'id'
+  | 'flow'
+  | 'title'
+  | 'node'
+  | 'model'
+  | 'sourceName'
+  | 'sourceId'
+  | 'sandbox'
+  | 'start'
+  | 'end'
+  | 'status'
 > &
   Meter & {
     name: string

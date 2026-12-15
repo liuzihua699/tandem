@@ -1,7 +1,8 @@
 import { realpathSync, statSync, mkdirSync } from 'node:fs'
 import { isAbsolute, normalize, sep, join, dirname } from 'node:path'
-import { assignment, botSummary, botOf } from '../shared/bots.ts'
-import { temporaryDshModel } from './agents/dsh.ts'
+import { assignment, botSummary, botOf, linkedLibrary } from '../shared/bots.ts'
+import { gatewayEnv, invocation } from './agents/routing.ts'
+import { sourceFor } from '../shared/sources.ts'
 import { AgentSandboxes } from './agents/sandbox.ts'
 import { startMcpSession } from './agents/mcp-session.ts'
 import { chatLinks, materialLinks, sandboxTools } from '../shared/mcp.ts'
@@ -51,11 +52,12 @@ import type {
   Snapshot,
   DeliveryRequest,
   ChatInput,
+  ModelSource,
   Source,
 } from '../shared/types.ts'
 import { demoJob } from './example.ts'
 import { probe } from './agents/probe.ts'
-import { cliArgs, launch, makeCommand } from './agents/process.ts'
+import { envForChild, launch, makeCommand } from './agents/process.ts'
 import { cleanLog } from './agents/stream.ts'
 import { snapshot as workingTree, changes } from './changes.ts'
 
@@ -75,7 +77,10 @@ type Active = {
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
 const key = (p: string) =>
   (process.platform === 'win32' ? normalize(p).toLowerCase() : normalize(p)).replace(/[\\/]+$/, '') + sep
+type Vault = { seal: (plain: string) => Promise<Buffer>; open: (data: Buffer) => Promise<string> }
+const scopeOf = (s: ModelSource) => JSON.stringify([s.id, s.agent, s.sandbox, s.mode, s.target])
 export class Engine {
+  private vault?: Vault
   db: Store
   load: Parameters<typeof compose>[3]
   notify: (n: Notice) => void
@@ -97,7 +102,9 @@ export class Engine {
     load: Parameters<typeof compose>[3],
     notify: (n: Notice) => void,
     copyRoot?: string,
+    vault?: Vault,
   ) {
+    this.vault = vault
     if (copyRoot) {
       this.spaces = new Spaces(copyRoot)
       this.chatDir = join(dirname(copyRoot), 'chats')
@@ -183,7 +190,7 @@ export class Engine {
     w.steps = [
       {
         ...step('dialog', '独立对话', 'custom', 0, []),
-        ...assignment(p.bot, p.agent, p.model, p.sandbox),
+        ...assignment(p.bot, p.agent, p.model, p.sandbox, p.sourceId, p.profileId),
         write: !!p.write && !!p.root,
         materials: false,
       },
@@ -243,19 +250,64 @@ export class Engine {
     }
     return result
   }
-  settings(value: Settings) {
+  async enroll(value: Settings, credential: { id: string; secret: string }) {
+    const { id, secret } = credential
+    const src = value.sources.find(s => s.id === id)
+    if (!src || src.mode !== 'gateway') throw Error('只有自定义网关可以保存密钥。')
+    if (
+      !/^[\x21-\x7e]{8,4096}$/.test(secret) ||
+      JSON.stringify(value).includes(JSON.stringify(secret).slice(1, -1))
+    )
+      throw Error('密钥仅能填入专用密钥框，不可写入可见设置。')
+    if (!this.vault) throw Error('系统密钥保护不可用。')
+    const previous = JSON.stringify(this.db.settings)
+    let sealed: string
+    try {
+      sealed = (await this.vault.seal(JSON.stringify({ scope: scopeOf(src), secret }))).toString('base64')
+    } catch {
+      throw Error('系统无法加密网关密钥，未保存。')
+    }
+    if (this.closed || previous !== JSON.stringify(this.db.settings))
+      throw Error('配置已变动，请刷新后重试。')
+    return this.settings(value, { id, sealed })
+  }
+  private async gatewayKey(source: ModelSource): Promise<string> {
+    const encrypted = this.db.ciphertext(source.id)
+    if (!encrypted || !this.vault) throw Error('找不到网关密钥，请在模型来源中重新设置。')
+    try {
+      const { scope, secret } = JSON.parse(await this.vault.open(Buffer.from(encrypted, 'base64')))
+      if (scope !== scopeOf(source) || typeof secret !== 'string') throw Error()
+      return secret
+    } catch {
+      throw Error('密钥无法在当前系统或网关使用。请重新配置模型来源。')
+    }
+  }
+  settings(value: Settings, enrollment?: { id: string; sealed: string }) {
     const prev = this.db.settings
     const changed = (Object.keys(value.agents) as Agent[]).filter(
       a => JSON.stringify(value.agents[a]) !== JSON.stringify(prev.agents[a]),
     )
     if (this.busy && changed.length) throw Error('运行结束后才能修改执行器配置')
-    if (value.bots.some(b => !b.agent)) throw Error('Bot 必须绑定具体的 Agent')
+    value = linkedLibrary(value)
+    if (this.busy && (enrollment || JSON.stringify(value.sources) !== JSON.stringify(prev.sources)))
+      throw Error('请在当前执行结束后修改模型来源。')
+    for (const source of value.sources) {
+      const before = prev.sources.find(s => s.id === source.id)
+      if (before && scopeOf(source) !== scopeOf(before)) throw Error('更改提供方、环境或地址请新建模型来源。')
+      if (source.mode === 'gateway' && enrollment?.id !== source.id && !this.db.ciphertext(source.id))
+        throw Error('请为网关配置 API 密钥。')
+    }
+    for (const link of [...value.profiles, ...value.bots])
+      if (link.sourceId) {
+        if (!link.agent || !link.model) throw Error('请为「' + link.name + '」选择 Agent 和模型。')
+        sourceFor(value, link.sourceId, link.agent, link.sandbox)
+      }
     if (
-      [...value.profiles, ...value.bots].some(
+      [...value.profiles, ...value.bots, ...value.sources].some(
         v => v.sandbox && !value.sandboxes.some(b => b.id === v.sandbox && b.agent === v.agent),
       )
     )
-      throw Error('请先为关联的 Bot 或执行器重新选择沙箱')
+      throw Error('请先为关联的 Bot、执行器或模型来源重新选择沙箱')
     if (JSON.stringify(prev.sandboxes) !== JSON.stringify(value.sandboxes)) {
       if (this.busy) throw Error('请在当前执行结束后修改沙箱')
       for (const box of value.sandboxes) {
@@ -263,7 +315,7 @@ export class Engine {
         if (JSON.stringify(old) !== JSON.stringify(box)) this.sandboxes.open(box)
       }
     }
-    this.db.settings = value
+    this.db.saveSettings(value, enrollment)
     for (const a of changed) delete this.probes[a]
     this.refresh()
     if (value.concurrency !== prev.concurrency) this.tick()
@@ -447,6 +499,7 @@ export class Engine {
       ...step(source.id, '协作 · ' + peer.title, 'custom', peer.phase, [], peer.skill),
       bot: botOf(peer),
       sandbox: sandboxOf(peer),
+      sourceId: peer.bot?.sourceId ?? peer.sourceId,
       extraRoot: peer.extraRoot,
       agent: peer.agent,
       model: peer.model,
@@ -627,7 +680,7 @@ export class Engine {
     }
     let cwd = workspaceOf(w, s)
     let reviewed: string | undefined
-    let patch: ReturnType<typeof temporaryDshModel> | undefined
+    let dispose: (() => void) | undefined
     let session: Awaited<ReturnType<typeof startMcpSession>> | undefined
     let result: Result, baseline: Awaited<ReturnType<typeof workingTree>> | undefined
     try {
@@ -651,6 +704,12 @@ export class Engine {
           emit({ kind: 'status', title: '只读研读代码仓库', detail: cwd, at: Date.now() })
         }
         const boxId = sandboxOf(s)
+        const source = sourceFor(settings, s.bot?.sourceId ?? s.sourceId, agent, boxId)
+        if (source) {
+          r.sourceName = source.name
+          r.sourceId = source.id
+          emit({ kind: 'status', title: '模型来源 · ' + source.name, detail: r.model, at: Date.now() })
+        }
         const box = boxId ? settings.sandboxes.find(b => b.id === boxId) : undefined
         if (boxId && !box) throw Error('绑定的沙箱不存在，请重新选择。未使用个人 Agent。')
         if (box) {
@@ -693,8 +752,16 @@ export class Engine {
           }
           if (task.cancelled) throw Error('已停止')
         }
-        if (agent === 'dsh' && r.model) patch = temporaryDshModel(r.model)
-        const args = cliArgs(agent, r.model, isWrite(s), p.version, !!w.chat && !w.chat.bound, patch?.path)
+        const route = invocation({
+          agent,
+          model: r.model,
+          write: isWrite(s),
+          version: p.version,
+          detachedChat: !!w.chat && !w.chat.bound,
+          source,
+        })
+        const { args } = route
+        dispose = route.dispose
         const links = task.consulting ? [] : w.chat ? chatLinks(user) : materialLinks(materialsFor(w, s))
         if (box?.reviewMcp && links.length && s.kind === 'read')
           throw Error('旧版链接读取授权已停用，请在 Agent 沙箱重新选择 MCP 工具，或在资料中保存正文。')
@@ -732,8 +799,15 @@ export class Engine {
         )
         if (session) cmd.display = [p.path, ...args].join(' ')
         if (isolated) cmd.env = isolated.env
+        if (source?.mode === 'gateway') {
+          const secret = await this.gatewayKey(source)
+          cmd.env = gatewayEnv(source, secret, cmd.env ?? envForChild(), p.host)
+          cmd.redact = secret
+        }
+        if (task.cancelled || this.closed) throw Error('已停止')
         r.host = box ? '沙箱 · ' + box.name : p.host === 'wsl' ? 'WSL ' + (p.distro || '默认发行版') : '本机'
         r.command = cmd.display || [p.path, ...args].join(' ')
+        if (source?.mode === 'gateway') r.command = r.command.replaceAll(source.target, '[网关]')
         r.version = p.version
         emit({
           kind: 'status',
@@ -768,7 +842,7 @@ export class Engine {
       result = { status: 'error', text: '', error: cleanLog(message(err)) }
     } finally {
       session?.close()
-      patch?.dispose()
+      dispose?.()
     }
     if (baseline && !this.closed) {
       try {

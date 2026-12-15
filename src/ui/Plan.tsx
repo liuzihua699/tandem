@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ArrowRight, Plus, Trash2, GitFork, AlertTriangle } from 'lucide-react'
 import type { Ticket } from '../shared/types'
+import { problemWithChoice, problemWithRoles } from '../shared/execution'
 import { BindingFields } from './Agents'
 import { node, output, specItems, linkedSpec } from '../shared/workflow'
 import {
@@ -36,6 +37,8 @@ function initial(raw: string, fallback: Ticket[], legacy: boolean) {
               ...t,
               bot: undefined,
               sandbox: undefined,
+              sourceId: undefined,
+              profileId: undefined,
               agent: undefined,
               model: undefined,
             }))
@@ -54,7 +57,7 @@ function initial(raw: string, fallback: Ticket[], legacy: boolean) {
   }
 }
 export function Plan() {
-  const { flow: w, act, confirm, open, advance, toast, exec } = useStudio()
+  const { flow: w, act, confirm, open, advance, toast, exec, settings } = useStudio()
   const existing =
     !!w.tickets.length && node(w, 'plan').revisions.at(-1)?.by === 'human' && !node(w, 'plan').stale
   const [source] = useState(() => {
@@ -98,12 +101,21 @@ export function Plan() {
   let layers: Ticket[][] = []
   const overlaps = collisions(list)
   const count = stepCount(list, isolated)
+  const activeRoles = new Set(list.flatMap(t => pipeline(t, isolated)))
   const scopeIssue = w.demo || existing ? '' : taskIssue(normalized)
   try {
     validatePlan(normalized)
     layers = waves(normalized)
     validateCoverage(normalized, required.length)
-    issue = scopeIssue
+    issue = scopeIssue || problemWithRoles(settings, roles, activeRoles) || ''
+    if (!issue)
+      for (const t of normalized) {
+        const why = problemWithChoice(settings, t)
+        if (why) {
+          issue = t.id + ' · ' + why
+          break
+        }
+      }
   } catch (e) {
     issue = (e as Error).message
   }
@@ -435,17 +447,22 @@ export function Plan() {
           <BindingFields
             key={current.id}
             value={current}
-            update={b => update({ agent: b.agent, model: b.model, bot: b.bot, sandbox: b.sandbox })}
+            update={b =>
+              update({
+                agent: b.agent,
+                model: b.model,
+                bot: b.bot,
+                sandbox: b.sandbox,
+                sourceId: b.sourceId,
+                profileId: b.profileId,
+              })
+            }
             compact
             emptyBot="按节点职责自动分配"
             modelLabel="任务模型 ID"
           />
           <p className="hint">这里指定当前任务的 Bot。下面的批量分工对所有任务生效，并优先于单项设置。</p>
-          <RolePicker
-            value={roles}
-            update={setRoles}
-            allowed={new Set(list.flatMap(t => pipeline(t, isolated)))}
-          />
+          <RolePicker value={roles} update={setRoles} allowed={activeRoles} />
           <p className="hint">
             {w.demo
               ? '本地演练会使用固定结果，不会写入项目。'

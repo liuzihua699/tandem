@@ -2,17 +2,17 @@
 
 **基于 Matt Pocock 方法论设计的多需求、多 Bot 开发工作台。** 打开桌面端，先看有哪些需求等待你回答、哪些正在跑、哪些正由 Bot 排查。进入某条需求后，再查看它的流程、节点对话、资料、运行记录和交付证据。
 
-[下载 Windows x64 免安装版](https://github.com/liuzihua699/tandem/releases/latest) · [从需求到验收](docs/工作流.md) · [执行器与模型](docs/执行器.md) · [验证记录](docs/验证记录.md)
+[下载 Windows x64 免安装版](https://github.com/liuzihua699/tandem/releases/latest) · [从需求到验收](docs/工作流.md) · [配置角色和执行器](docs/角色与执行器.md) · [Agent 安装与模型](docs/执行器.md) · [验证记录](docs/验证记录.md)
 
 ![工作台展示十项需求、两条并行任务和等待人工处理的节点](docs/workbench.png)
 
 ## 从哪里开始
 
-完整解压 Windows 版本的 ZIP，运行 `Tandem.exe`。保留同目录的 DLL、`resources` 和 `locales`。应用是免安装、未签名版本。**从旧版升级请先正常退出旧窗口。** 从 1.3 及更早版本首次升级时，会在本机数据目录的 `backups` 下自动备份。请勿用旧版打开迁移后的数据库。
+完整解压 Windows 版本的 ZIP，运行 `Tandem.exe`。保留同目录的 DLL、`resources` 和 `locales`。应用是免安装、未签名版本。**从旧版升级请先正常退出旧窗口。** 从 1.7 或更早版本首次升级至 1.8 时，会在本机数据目录的 `backups` 下自动备份。请勿用旧版打开迁移后的数据库。
 
 | 你要做的事 | 操作 |
 | --- | --- |
-| 直接找 Agent 聊天 | 点「新对话」，选择 Agent、模型或已配置好的 Bot。可以不选工程 |
+| 直接找 Agent 聊天 | 点「新对话」，可选 Bot、执行器方案，也可以只选沙箱或 Agent。工程可留空 |
 | 开始一条真实需求 | 点「新建需求」，选流程、主项目和涉及的其他仓库，填写名称、目标，加入链接、文件或粘贴的资料。创建后可在每个节点分配 Bot |
 | 看今天需要做什么 | 工作台切到「待处理」。点击某一行打开对应的节点。在左侧切换进行中的需求和对话 |
 | 整理工作台 | 鼠标移到需求或对话上，点归档图标。到左下角「归档」按类型筛选、搜索、查看记录和恢复 |
@@ -61,23 +61,21 @@ Tandem 把 [Matt Pocock 的开源技能](https://github.com/mattpocock/skills) �
 
 ## 节点怎样选择 Agent 和模型
 
-**节点 → Bot → Agent、模型和运行环境。** 新建需求时无需指定统一的 Agent。一个需求的分析、规划、开发和审查可以使用不同的工具和模型。
+**Bot = 角色 + 执行方式。** 角色定义要做什么，执行器方案保存 **Agent、运行环境、模型来源和模型**。同一个「接口审查」角色，可以交给用 Pi 沙箱的「接口 CR」，也能交给用 Claude Code 的「独立复核」。新建需求时不必决定所有节点用哪个 Agent。
 
-| 对象 | 用途 | 示例 |
-| --- | --- | --- |
-| Agent | 本机或 WSL 中的命令行工具 | Codex、Claude Code、Pi、DSH、Gemini CLI、OpenCode、Qwen Code、GitHub Copilot CLI |
-| 执行器方案 | 可复用的 Agent、模型与运行环境组合 | 「接口审查」使用 Claude Code 和 `sonnet` |
-| 独立沙箱 | 为同一款 Agent 单独下载安装，保留各自的登录目录与配置 | 两份 Codex 可以使用不同的 Matt 技能和 MCP 服务 |
-| Bot | 角色、指令、绑定的 Agent、模型、运行环境与可选 Matt 技能 | 「后端 CR」关注接口契约、事务边界和重复请求 |
-| 节点 | 一次明确的任务，拥有独立的输入、历史、产出和完成条件 | 「实现接口 A」由开发 Bot 处理，后续审查交给 CR Bot |
+| 你要做的事 | 在哪里操作 |
+| --- | --- |
+| 直接用已有的 Pi 沙箱对话 | 「新对话 → 运行环境」直接选 Pi 沙箱，Agent 自动切换。即使没有安装个人版 Pi 也可选 |
+| 改变内置 Bot 的默认执行方式 | 「设置 → 执行器方案」保存常用组合，点星标设为工作台默认。也能在「通用」指定常规 Agent |
+| 给不同模型复用同一套职责 | 「设置 → 角色库」创建或编辑角色，点「用此角色创建 Bot」，分别选方案或自定义 |
+| 在官方账号与第三方服务间切换 | 已配置的账号可直接选「跟随 CLI 配置」。需要多套来源时，在「设置 → 模型来源」添加当前环境支持的提供方、配置档或网关 |
+| 只换这一次分配 | 点节点卡底部的 Bot，或对话输入框下方的执行信息。可以单独改一项，点「恢复 Bot 配置」回到 Bot 的执行方式 |
 
-在「新对话」或节点中展开 Agent 菜单，右侧会显示本机、WSL 或未检测到。选中未检测到的工具可前往下载与配置。查看[浅色菜单](docs/agent-picker.png)、[深色菜单](docs/agent-picker-dark.png)和[资料阶段筛选](docs/phase-picker.png)。模型输入框也可以按 ↓ 展开列表，或直接输入模型 ID。
+未单独配置的内置 Bot 跟随工作台。已分配的节点和对话保留当时的角色内容和执行选择，修改角色库或默认方案后可以重新分配。沙箱和模型来源通过 ID 引用，移除后需要重新选择。工作台和交付总览可以按模型、Agent 及已记录的模型来源核对用量。
 
-在「设置」里选任一 Agent，可检测安装、下载独立版本、登录和配置。CLI 下载依赖目标环境中的 Node.js 和 npm。已安装的兼容 CLI 可直接使用。凭据由各 CLI 管理，模型调用可能产生费用。
+![给接口审查角色选择 Pi 沙箱、模型来源和模型](docs/bot.png)
 
-在「设置 → 执行器方案」保存常用组合，在「设置 → Bots」建立角色。内置需求分析、规格设计、Plan、测试设计、开发、CR、验收验证和通用助手。可以直接编辑内置 Bot，也可以复制为新角色。已分配的节点保留当时的设置，再次分配才使用新的角色版本。
-
-![给后端 CR Bot 选择执行器、角色指令和 Matt 技能](docs/bot.png)
+支持 Codex、Claude Code、Pi、DSH、Gemini CLI、OpenCode、Qwen Code 和 GitHub Copilot CLI。在「设置」中选 Agent，可以检测、下载、登录和配置。下载需要目标环境中的 Node.js 和 npm。调用模型可能产生费用。详见[每种 Agent 支持的方式和切换规则](docs/角色与执行器.md)。
 
 ### 不使用个人 Codex
 
@@ -119,7 +117,7 @@ Tandem 把 [Matt Pocock 的开源技能](https://github.com/mattpocock/skills) �
 
 ## 数据和权限
 
-本机默认数据目录为 `%APPDATA%\TandemStudio`，与源码和程序目录分开。SQLite 数据、未发送的输入、备份、隔离副本和工具日志可能含业务资料，本地存储没有额外加密。仅连接可信工程和执行器。允许写入后，CLI 可以在其权限范围内修改文件或运行命令。Tandem 的写入授权在应用重启后失效。
+本机默认数据目录为 `%APPDATA%\TandemStudio`，与源码和程序目录分开。SQLite 数据、未发送的输入、备份、隔离副本和工具日志可能含业务资料，这些内容按本地文件保存。单独录入的网关密钥由操作系统加密后保存，运行时只提供给选定的 CLI 进程。其子进程也可能读取密钥。仅连接可信工程和执行器。允许写入后，CLI 可以在其权限范围内修改文件或运行命令。Tandem 的写入授权在应用重启后失效。
 
 独立会话隔离的是工作台传递的对话上下文。CLI 自身的全局规则、工程文件、联网行为、历史存储和账户策略仍由对应工具决定。Git 副本也不隔离数据库、端口和外部服务。请在向模型发送敏感内容、使用外部模板或导出记录前检查实际输入。
 
@@ -141,4 +139,4 @@ npm run e2e:package
 
 首次运行需要下载 Electron。若下载经常中断，`node tools/runtime.mjs` 支持分段续传并按 Electron 提供的 SHA-256 校验。打包结果位于 `release/`。测试及本地资料均不进入应用包，源码包保留测试代码。
 
-技术栈为 Electron、React、TypeScript、[React Flow 与 ELK](https://reactflow.dev/examples/layout/elkjs)、Node.js 内置 SQLite。任务依赖和审查反馈参考 PlanWeave 的编排思路，执行器与角色选择借鉴 [Orca](https://orca.dev/docs/cli/orchestration) 的交互。运行 Tandem 无需安装这两款应用。
+技术栈为 Electron、React、TypeScript、[React Flow 与 ELK](https://reactflow.dev/examples/layout/elkjs)、Node.js 内置 SQLite。任务依赖和审查反馈参考 PlanWeave 的编排思路，执行器与角色选择借鉴 [Orca 的 Bot 设计](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/bots/index.mdx) 的交互。运行 Tandem 无需安装这两款应用。

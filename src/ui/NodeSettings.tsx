@@ -9,6 +9,7 @@ import { useStudio, StateTag, Button, Select, Modal, IconButton, AgentIcon, cn, 
 import { RolePicker } from './RolePicker'
 import { BindingFields } from './Agents'
 import type { Binding } from './Agents'
+import { execution, problemWithChoice, problemWithRoles } from '../shared/execution'
 import { standardBot, botOf } from '../shared/bots'
 
 import { workLabel as title, partTitle } from '../shared/task-graph'
@@ -19,6 +20,8 @@ export function Assign({ s }: { s: Step }) {
     model: s.model,
     bot: s.bot,
     sandbox: s.sandbox,
+    sourceId: s.sourceId,
+    profileId: s.profileId,
   })
   const { agent, model = '', bot } = choice
   const [batch, all] = useState(false)
@@ -27,8 +30,10 @@ export function Assign({ s }: { s: Step }) {
         .length
     : 0
   const close = () => open(null)
-  const active = agent || settings.defaultAgent
+  const active = execution(settings, choice, standardBot(s)).agent
   async function save() {
+    const problem = problemWithChoice(settings, choice)
+    if (problem) return toast(problem, true)
     await act({
       type: 'assign',
       id: s.id,
@@ -36,6 +41,8 @@ export function Assign({ s }: { s: Step }) {
       agent,
       model: model.trim(),
       sandbox: choice.sandbox,
+      sourceId: choice.sourceId,
+      profileId: choice.profileId,
       sameKind: batch,
     })
     close()
@@ -84,7 +91,7 @@ export function Assign({ s }: { s: Step }) {
             同时应用到另外 {peers} 个尚未完成且未运行中的「{partTitle(s)}」节点
           </label>
         )}
-        {active === 'dsh' && (
+        {active === 'dsh' && !choice.sourceId && (
           <div className="warning-block">
             DSH 的模型可填「提供方/模型 ID」。仅填模型名时使用 deepseek-official，留空则继承默认值。需兼容
             headless 权限预设。
@@ -154,6 +161,8 @@ export function Edit({ s, initial }: { s?: Step; initial?: number }) {
     model: s?.model,
     bot: s?.bot,
     sandbox: s?.sandbox,
+    sourceId: s?.sourceId,
+    profileId: s?.profileId,
   })
   const { agent, model = '', bot } = newChoice
   const [write, allow] = useState(!!s?.write)
@@ -173,7 +182,7 @@ export function Edit({ s, initial }: { s?: Step; initial?: number }) {
       (s.phase !== p && w.materials.some(m => m.phase === s.phase || m.phase === p)))
   const hasChild = !!s && w.steps.some(n => n.deps.includes(s.id))
   const special = !['manual', 'custom'].includes(kind)
-  const active = agent ?? settings.defaultAgent
+  const active = execution(settings, newChoice, standardBot({ kind, skill })).agent
   const dependents = s ? invalidated(w, s.id) : []
   async function save() {
     const fields = {
@@ -184,6 +193,14 @@ export function Edit({ s, initial }: { s?: Step; initial?: number }) {
       mode: selectedMode,
       write: writable && write,
       roles: kind === 'plan' ? roles : undefined,
+    }
+    if (kind === 'plan') {
+      const roleError = problemWithRoles(settings, roles)
+      if (roleError) return toast(roleError, true)
+    }
+    if (!s) {
+      const issue = problemWithChoice(settings, newChoice)
+      if (issue) return toast(issue, true)
     }
     if (s) {
       if (
@@ -210,6 +227,8 @@ export function Edit({ s, initial }: { s?: Step; initial?: number }) {
         ...fields,
         after: after || undefined,
         sandbox: newChoice.sandbox,
+        sourceId: newChoice.sourceId,
+        profileId: newChoice.profileId,
         kind,
         materials: materialFlag,
         bot,

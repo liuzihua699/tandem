@@ -20,6 +20,7 @@ import {
   Workflow as FlowIcon,
   SquareDashed,
 } from 'lucide-react'
+import { describeExecution } from '../shared/execution'
 import { maxStages, names, roles, roleNames } from '../shared/types'
 import type { Blueprint, TemplateInfo } from '../shared/types'
 import { stagesOf, taskPhaseOf } from '../shared/workflow'
@@ -87,7 +88,7 @@ export function TemplatePicker({ value, change }: { value: string; change: (t: T
 }
 
 export function Templates({ initial }: { initial?: string }) {
-  const { templates, defaultTemplate, open, confirm, sync, toast, flow, surface } = useStudio()
+  const { settings, templates, defaultTemplate, open, confirm, sync, toast, flow, surface } = useStudio()
   const hasCanvas = surface === 'flow' && !flow.chat
   const [id, choose] = useState(initial || defaultTemplate)
   const [graph, load] = useState<Blueprint>()
@@ -259,10 +260,10 @@ export function Templates({ initial }: { initial?: string }) {
                           </p>
                           <p>
                             {s.write || ['test', 'build'].includes(s.kind) ? '可写入项目' : '只读'} ·{' '}
-                            {s.bot &&
-                              [s.bot.role, s.bot.agent && names[s.bot.agent]].filter(Boolean).join(' · ') +
-                                ' · '}
-                            {s.bot?.model || s.model || '默认模型'}
+                            {s.bot?.role && s.bot.role + ' · '}
+                            {s.agent || s.bot?.agent
+                              ? describeExecution(settings, s)
+                              : '按节点职责使用当前 Bot 配置'}
                           </p>
                           {s.bot?.instructions && <p>角色指令　{s.bot.instructions}</p>}
                           {roles.map(k => {
@@ -270,7 +271,7 @@ export function Templates({ initial }: { initial?: string }) {
                             return role ? (
                               <p key={k}>
                                 {roleNames[k]}　{role.bot?.name && role.bot.name + ' · '}
-                                {names[role.agent]} · {role.model || '默认模型'}
+                                {describeExecution(settings, role)}
                               </p>
                             ) : null
                           })}

@@ -30,17 +30,21 @@ export class Store {
   constructor(path: string, options: { fixtures?: boolean } = {}) {
     this.fixtures = !!options.fixtures
     this.db = new DatabaseSync(path)
-    // Older clients cannot hide archived items. Back up the previous database and its WAL together.
+    // Older clients cannot enforce model routes. Back up all committed pages including the WAL.
     const version = Number(this.db.prepare('PRAGMA user_version').get()?.user_version || 0)
-    if (version > 4) throw Error('本机数据来自更新版本的 Tandem，请使用新版打开。')
+    if (version > 5) throw Error('本机数据来自更新版本的 Tandem，请使用新版打开。')
     if (
       path !== ':memory:' &&
       this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='flows'").get() &&
-      version < 4
+      version < 5
     ) {
       const backups = join(dirname(path), 'backups')
       mkdirSync(backups, { recursive: true })
-      this.db.prepare('VACUUM INTO ?').run(join(backups, 'studio-before-1.4-' + Date.now() + '.sqlite'))
+      this.db
+        .prepare('VACUUM INTO ?')
+        .run(
+          join(backups, (version < 4 ? 'studio-before-1.4-' : 'studio-before-1.8-') + Date.now() + '.sqlite'),
+        )
     }
     this.db.exec(`
       PRAGMA journal_mode=WAL;
@@ -57,7 +61,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS usage_lookup ON traces(run,num)
         WHERE json_valid(data) AND json_extract(data,'$.kind')='usage';
     `)
-    if (version < 4)
+    if (version < 5)
       this.atomic(() => {
         if (version < 3) {
           const settings = this.settings
@@ -74,7 +78,7 @@ export class Store {
             this.save(flow)
           }
         }
-        this.db.exec('PRAGMA user_version=4')
+        this.db.exec('PRAGMA user_version=5')
       })
     for (const info of this.list()) {
       // Archived work has no running jobs or active permissions to reset at startup.
@@ -155,6 +159,19 @@ export class Store {
       'settings',
       JSON.stringify({ ...s, sandboxes, mcpBindings: mcpBindings.length ? mcpBindings : undefined }),
     )
+  }
+  ciphertext(id: string) {
+    return this.option('gateway/' + id)
+  }
+  saveSettings(s: Settings, enrollment?: { id: string; sealed: string }) {
+    this.atomic(() => {
+      for (const old of this.settings.sources) {
+        if (!s.sources.some(src => src.id === old.id))
+          this.db.prepare('DELETE FROM configs WHERE id=?').run('gateway/' + old.id)
+      }
+      if (enrollment) this.setOption('gateway/' + enrollment.id, enrollment.sealed)
+      this.settings = s
+    })
   }
   get last() {
     return this.option('last')
@@ -298,6 +315,9 @@ export class Store {
           title: r.title,
           agent: r.agent,
           model: reportedModel || r.model || '',
+          sourceName: r.sourceName,
+          sourceId: r.sourceId,
+          sandbox: r.sandbox,
           name: item.name,
           chat: !!item.chat,
           start: r.start,

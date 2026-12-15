@@ -1,5 +1,5 @@
-import type { Agent, Bot, Kind, Profile, Settings, Step, Workflow } from './types.ts'
-import { names } from './types.ts'
+import type { Agent, Bot, Kind, Persona, Profile, Settings, Step, Workflow } from './types.ts'
+import { names, defaults } from './types.ts'
 
 function preset(id: string, name: string, role: string, instructions: string): Bot {
   return { id: 'builtin-' + id, name, role, instructions }
@@ -76,17 +76,91 @@ export function botOf(s: Step) {
   return s.bot ?? standardBot(s)
 }
 export const isBuiltin = (b: Bot) => botList.some(p => p.id === b.id)
+export function personas(settings: Settings): Persona[] {
+  return [
+    ...settings.personas.filter(p => !isBuiltin(p)),
+    ...botList.map(b => settings.personas.find(p => p.id === b.id) ?? b),
+  ]
+}
+
+export function withPersona(b: Bot, role?: Persona): Bot {
+  if (!role) return { ...b, roleId: undefined }
+  return { ...b, roleId: role.id, role: role.role, instructions: role.instructions, skill: role.skill }
+}
+
+export function builtinDefinitions(settings: Settings): Bot[] {
+  return botList.map(
+    b =>
+      settings.bots.find(v => v.id === b.id) ??
+      withPersona(b, settings.personas.find(p => p.id === b.id) ?? b),
+  )
+}
+
+export function profileExecution(p: Profile) {
+  return {
+    agent: p.agent,
+    model: p.model,
+    sandbox: p.sandbox,
+    profile: p.name,
+    profileId: p.id,
+    sourceId: p.sourceId,
+  }
+}
+export function defaultExecution(settings: Settings) {
+  if (settings.defaultProfileId) {
+    const p = settings.profiles.find(v => v.id === settings.defaultProfileId)
+    if (!p) throw Error('工作台默认方案已失效，请重新选择。')
+    return profileExecution(p)
+  }
+  return { agent: settings.defaultAgent, model: settings.agents[settings.defaultAgent].model }
+}
+
+export function linkedLibrary(settings: Settings): Settings {
+  const cards = personas(settings)
+  if (new Set(cards.map(r => r.name.toLowerCase())).size !== cards.length) throw Error('角色名称不能重复')
+  if (settings.defaultProfileId && !settings.profiles.some(p => p.id === settings.defaultProfileId))
+    throw Error('请选择有效的工作台默认方案。')
+  const bots = settings.bots.map(b => {
+    const card = cards.find(p => p.id === b.roleId)
+    if (b.roleId && !card) throw Error('请先更换「' + b.name + '」关联的角色。')
+    const role = card ? withPersona(b, card) : b
+    const profile = settings.profiles.find(p => p.id === b.profileId)
+    if (b.profileId && !profile) throw Error('请先更换「' + b.name + '」关联的执行器方案。')
+    if (profile) return { ...role, ...profileExecution(profile) }
+    if (!b.agent && (b.sandbox || b.model || b.sourceId))
+      throw Error('跟随默认方案的 Bot 不能单独指定沙箱或模型。')
+    return role
+  })
+  return { ...settings, bots }
+}
+
+// Resolve a library definition exactly once, at assignment. Persist only concrete snapshots on work.
 export function resolvedBot(settings: Settings, b: Bot) {
-  const agent = b.agent ?? settings.defaultAgent
-  return { ...b, agent, model: b.model ?? (b.sandbox ? '' : settings.agents[agent].model) }
+  const card = b.roleId ? personas(settings).find(p => p.id === b.roleId) : undefined
+  if (b.roleId && !card) throw Error('找不到关联角色，请重新配置 Bot。')
+  const role = card ? withPersona(b, card) : b
+  const profile = b.profileId && settings.profiles.find(p => p.id === b.profileId)
+  if (profile) return { ...role, ...profileExecution(profile) }
+  if (!b.agent) return { ...role, ...defaultExecution(settings) }
+  return { ...role, agent: b.agent, model: b.model ?? (b.sandbox ? '' : settings.agents[b.agent].model) }
+}
+export function roleBot(settings: Settings, role: Bot) {
+  return resolvedBot(settings, builtinDefinitions(settings).find(b => b.id === role.id) ?? role)
 }
 export const builtinBots = (settings: Settings) =>
-  botList.map(b => resolvedBot(settings, settings.bots.find(v => v.id === b.id) ?? b))
+  builtinDefinitions(settings).map(b => resolvedBot(settings, b))
 export const allBots = (settings: Settings) => [
   ...settings.bots.filter(b => !isBuiltin(b)).map(b => resolvedBot(settings, b)),
   ...builtinBots(settings),
 ]
-export function assignment(b: Bot | undefined, agent?: Agent, model?: string, sandbox?: string) {
+export function assignment(
+  b: Bot | undefined,
+  agent?: Agent,
+  model?: string,
+  sandbox?: string,
+  sourceId?: string,
+  profileId?: string,
+) {
   const provider = b?.agent ?? agent
   const box = b ? b.sandbox : sandbox
   const selected = b?.model ?? (b?.agent && agent && b.agent !== agent ? undefined : model)
@@ -95,24 +169,53 @@ export function assignment(b: Bot | undefined, agent?: Agent, model?: string, sa
     agent: provider,
     model: selected,
     sandbox: box,
+    sourceId: b ? b.sourceId : sourceId,
+    profileId: b ? b.profileId : profileId,
   }
 }
-type Choice = { bot?: Bot; agent?: Agent; model?: string; sandbox?: string }
+export type Choice = {
+  bot?: Bot
+  agent?: Agent
+  model?: string
+  sandbox?: string
+  sourceId?: string
+  profileId?: string
+}
 export function bindNode(s: Step, settings: Settings, choice: Choice = s, legacy?: Agent) {
   if (s.merge) return
-  const role = standardBot(s)
-  const fromLibrary = settings.bots.find(b => b.id === role.id) ?? role
-  const override = !!(choice.agent || choice.sandbox || legacy || choice.model)
-  const selected = choice.bot
+  const override = !!(
+    choice.agent ||
+    choice.sandbox ||
+    legacy ||
+    choice.model ||
+    choice.sourceId ||
+    choice.profileId
+  )
+  const selected = choice.bot ?? roleBot(settings, standardBot(s))
+  if (!choice.bot && !override) {
+    Object.assign(s, assignment(selected))
+    return
+  }
+  const direct = choice.bot
     ? assignment(choice.bot, choice.agent ?? legacy, choice.model).bot!
-    : override
-      ? { ...role, agent: choice.agent ?? legacy, model: choice.model, sandbox: choice.sandbox }
-      : fromLibrary
-  Object.assign(s, assignment(resolvedBot(settings, selected)))
+    : {
+        ...selected,
+        agent: choice.agent ?? legacy,
+        model: choice.model,
+        sandbox: choice.sandbox,
+        sourceId: choice.sourceId,
+        profileId: choice.profileId,
+        profile: settings.profiles.find(p => p.id === choice.profileId)?.name,
+      }
+  // Never re-resolve saved role or model snapshots through a newer library entry.
+  const snapshot = direct.agent
+    ? { ...direct, model: direct.model ?? (direct.sandbox ? '' : settings.agents[direct.agent].model) }
+    : resolvedBot(settings, direct)
+  Object.assign(s, assignment(snapshot))
 }
 export function botOwner(w: Workflow, s: Step) {
   const bot = botOf(s)
-  const agent = bot.agent ?? s.agent ?? w.agent ?? 'codex'
+  const agent = bot.agent ?? s.agent ?? w.agent ?? defaults.defaultAgent
   const model = bot.model || s.model
   return [bot.name, bot.profile, names[agent], bot.sandbox && '独立沙箱', model || 'CLI 默认模型']
     .filter(Boolean)
@@ -122,8 +225,6 @@ export function botSummary(s: Step) {
   const { id, name, role, profile } = botOf(s)
   return { id, name, role, profile }
 }
-export const profileName = (p: Profile) =>
-  p.name + ' · ' + names[p.agent] + (p.sandbox ? ' · 沙箱' : '') + ' / ' + (p.model || 'CLI 默认')
 export function persona(s: Step) {
   const bot = botOf(s)
   return [

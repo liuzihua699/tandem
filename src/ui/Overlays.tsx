@@ -50,7 +50,14 @@ export function Overlays({ mode }: { mode: Overlay }) {
     case 'plan':
       return <Plan />
     case 'settings':
-      return <SettingsPanel tab={mode.tab} initial={mode.agent} />
+      return (
+        <SettingsPanel
+          tab={mode.tab}
+          initial={mode.agent}
+          sandbox={mode.sandbox}
+          pickSource={mode.pickSource}
+        />
+      )
     case 'skills':
       return <SkillBrowser skill={mode.skill} />
     case 'edit':
@@ -84,7 +91,11 @@ function Find() {
   )
   const files = w.materials.filter(m => find(m.name) || find(m.content))
   const matches = q.trim()
-    ? runs.filter(r => find([r.title, r.node, names[r.agent], r.command, r.error].join(' ')))
+    ? runs.filter(r =>
+        find(
+          [r.title, r.node, names[r.agent], r.model, r.sourceName, r.sandbox, r.command, r.error].join(' '),
+        ),
+      )
     : []
   const close = () => open(null)
   if (surface !== 'flow') {

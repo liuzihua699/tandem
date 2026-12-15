@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { sourceProblem } from './sources.ts'
 import { grantSchema, registrationSchema, readerSchema, uniqueReaderDomains } from './mcp.ts'
 
 export const agents = ['codex', 'claude', 'pi', 'dsh', 'gemini', 'opencode', 'qwen', 'copilot'] as const
@@ -52,6 +53,7 @@ const model = z
   .trim()
   .max(140)
   .regex(/^(?:[\p{L}\d][\p{L}\d.:\+_/@#-]*)?$/u, '模型 ID 格式不正确')
+export const modelSchema = model
 const point = z.object({
   x: z.number().finite().min(-100000).max(100000),
   y: z.number().finite().min(-100000).max(100000),
@@ -59,26 +61,54 @@ const point = z.object({
 export const agentSchema = z.enum(agents)
 const sandboxId = z.uuid()
 const sandbox = sandboxId.optional()
+const sourceId = z.uuid().optional()
+const routeRefs = { sourceId, profileId: id.optional() }
+export const modelSourceSchema = z
+  .strictObject({
+    id: z.uuid(),
+    name: label,
+    agent: agentSchema,
+    sandbox,
+    mode: z.enum(['provider', 'profile', 'gateway']),
+    target: z.string().trim().min(1).max(512),
+    models: z
+      .array(model.min(1))
+      .min(1)
+      .max(200)
+      .refine(ids => new Set(ids).size === ids.length, '模型 ID 不能重复'),
+  })
+  .superRefine((s, ctx) => {
+    const message = sourceProblem(s)
+    if (message) ctx.addIssue({ code: 'custom', message, path: ['target'] })
+  })
 const binding = {
   agent: agentSchema.optional(),
   model: model.optional(),
   profile: label.optional(),
-  profileId: id.optional(),
+  ...routeRefs,
   sandbox,
 }
-export const botSchema = z.strictObject({
+export const personaSchema = z.strictObject({
   id,
   name: label,
   role: label,
-  ...binding,
   instructions: z.string().trim().max(16000),
   skill: z.enum(skills).optional(),
 })
+export type Persona = z.infer<typeof personaSchema>
+export const botSchema = personaSchema.extend({ roleId: id.optional(), ...binding })
 export type Bot = z.infer<typeof botSchema>
-export const profileSchema = z.strictObject({ id, name: label, agent: agentSchema, model, sandbox })
+export type ModelSource = z.infer<typeof modelSourceSchema>
+export const profileSchema = z.strictObject({ id, name: label, agent: agentSchema, model, sandbox, sourceId })
 
 export type Profile = z.infer<typeof profileSchema>
-const chooser = { bot: botSchema.optional(), agent: agentSchema.optional(), model: model.optional(), sandbox }
+const chooser = {
+  ...routeRefs,
+  bot: botSchema.optional(),
+  agent: agentSchema.optional(),
+  model: model.optional(),
+  sandbox,
+}
 export const chatInputSchema = z.object({
   ...chooser,
   agent: agentSchema,
@@ -193,6 +223,9 @@ export const settingsSchema = z.object({
   sandboxes: z.array(sandboxSchema).max(32).refine(uniqueNames, '沙箱名称不能重复').default([]),
   profiles: z.array(profileSchema).max(100).refine(uniqueNames, '执行器名称不能重复').default([]),
   bots: z.array(botSchema).max(150).refine(uniqueNames, 'Bot 名称不能重复').default([]),
+  sources: z.array(modelSourceSchema).max(128).refine(uniqueNames, '模型来源名称不能重复').default([]),
+  personas: z.array(personaSchema).max(150).refine(uniqueNames, '角色名称不能重复').default([]),
+  defaultProfileId: id.optional(),
   defaultAgent: agentSchema,
   concurrency: z.int().min(1).max(5),
   theme: z.enum(['light', 'dark', 'system']),
@@ -202,6 +235,8 @@ export type Settings = z.infer<typeof settingsSchema>
 export const defaults: Settings = {
   sandboxes: [],
   profiles: [],
+  personas: [],
+  sources: [],
   bots: [],
   agents: Object.fromEntries(
     agents.map(a => [a, { host: 'auto', executable: '', model: '', distro: '' }]),
@@ -249,6 +284,7 @@ export const ticketSchema = z.object({
   brief: z.string().trim().min(1).max(6400),
   criteria: z.array(z.string().trim().min(1).max(1200)).min(1).max(20),
   after: z.array(id).max(32).default([]),
+  ...routeRefs,
   sandbox,
   bot: botSchema.optional(),
   agent: agentSchema.optional(),
@@ -291,10 +327,7 @@ export const roleNames: Record<Role, string> = {
   research: '只读调研',
   verify: '独立验证',
 }
-const rolesSchema = z.partialRecord(
-  z.enum(roles),
-  z.strictObject({ agent: agentSchema, model: model.optional(), bot: botSchema.optional(), sandbox }),
-)
+const rolesSchema = z.partialRecord(z.enum(roles), z.strictObject({ ...chooser, agent: agentSchema }))
 export type Roles = z.infer<typeof rolesSchema>
 const nodeOptions = {
   roles: rolesSchema.optional(),
@@ -320,6 +353,7 @@ export const blueprintSchema = z.strictObject({
         kind: z.enum(kinds),
         phase: phaseSchema,
         deps: z.array(id).max(180),
+        ...routeRefs,
         sandbox,
         bot: botSchema.optional(),
         agent: agentSchema.optional(),
@@ -356,6 +390,8 @@ export type Revision = {
   runId?: string
 }
 export type Step = {
+  sourceId?: string
+  profileId?: string
   sandbox?: string
   extraRoot?: string
   document?: DocumentSpec
@@ -552,6 +588,7 @@ export const actionSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     type: z.literal('assign'),
+    ...routeRefs,
     id,
     sandbox,
     bot: botSchema.optional(),
@@ -571,6 +608,7 @@ export const actionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('route'), from: id, to: id, pass: passSchema }),
   z.object({
     type: z.literal('add'),
+    ...routeRefs,
     sandbox,
     bot: botSchema.optional(),
     ...nodeOptions,
@@ -602,6 +640,8 @@ export type Trace = {
   files?: ChangedFile[]
 }
 export type RunInfo = {
+  sourceName?: string
+  sourceId?: string
   followUpOf?: string
   sandbox?: string
   bot?: Pick<Bot, 'id' | 'name' | 'role' | 'profile'>
@@ -658,6 +698,7 @@ export const requestSchema = z.discriminatedUnion('cmd', [
     host: z.enum(['native', 'wsl']),
     distro: configSchema.shape.distro,
   }),
+  z.object({ cmd: z.literal('sourceGuide'), agent: agentSchema }),
   z.object({ cmd: z.literal('agentGuide'), agent: agentSchema }),
   z.object({ cmd: z.literal('nodeGuide') }),
   z.object({
@@ -719,7 +760,20 @@ export const requestSchema = z.discriminatedUnion('cmd', [
   z.object({ cmd: z.literal('inspectFile'), id, index: z.int().min(0).max(5000) }),
   z.object({ cmd: z.literal('prompt'), flow: id, id, text }),
   z.object({ cmd: z.literal('skill'), skill: z.enum(skills) }),
-  z.object({ cmd: z.literal('saveSettings'), value: settingsSchema }),
+  z.object({
+    cmd: z.literal('saveSettings'),
+    value: settingsSchema,
+    credential: z
+      .strictObject({
+        id: z.uuid(),
+        secret: z
+          .string()
+          .trim()
+          .regex(/^[\x21-\x7e]{8,4096}$/, '密钥需为 8 至 4096 个非空白字符'),
+      })
+      .optional(),
+  }),
+  z.object({ cmd: z.literal('modelCatalog'), agent: agentSchema, sandbox }),
   z.object({ cmd: z.literal('probe'), agent: agentSchema, value: configSchema.optional() }),
   z.object({ cmd: z.literal('pick'), kind: z.enum(['folder', 'documents', 'executable']) }),
   z.object({ cmd: z.literal('export'), flow: id, id: id.optional(), history: z.boolean().optional() }),

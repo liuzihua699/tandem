@@ -14,13 +14,14 @@ import {
   Activity,
 } from 'lucide-react'
 import { type WorkItem, partTitle } from '../shared/task-graph'
-import { botOwner } from '../shared/bots'
+import { botOf } from '../shared/bots'
+import { describeExecution } from '../shared/execution'
 import { blockers, linkedSpec, output, ownsRun, specItems } from '../shared/workflow'
 import { names } from '../shared/types'
 import { Button, cn, Dependency, Owner, StateTag, useStudio } from './ui'
 
 export function TaskDetail({ task }: { task: WorkItem }) {
-  const { flow: w, select, focus, open, exec, runs, changeTab, toast } = useStudio()
+  const { flow: w, select, focus, open, exec, runs, changeTab, toast, settings } = useStudio()
   const { ticket: t, current: s, members } = task
   const blocked = blockers(w, s)
   const spec = specItems(linkedSpec(w, s, true))
@@ -73,7 +74,7 @@ export function TaskDetail({ task }: { task: WorkItem }) {
               </button>
             )}
           </div>
-          <p>{s.merge ? '由你核对变更并合入工程' : botOwner(w, s)}</p>
+          <p>{s.merge ? '由你核对变更并合入工程' : botOf(s).name + ' · ' + describeExecution(settings, s)}</p>
           {s.feedback && <p className="task-warning">修改意见 · {s.feedback}</p>}
           {s.stale && <p className="task-warning">上游已变更，本步骤需要重新执行。</p>}
           {blocked.length > 0 && (
@@ -88,6 +89,7 @@ export function TaskDetail({ task }: { task: WorkItem }) {
               <Activity size={14} />
               <span className="grow ellipsis">
                 {running ? '运行中' : '最近运行'} · {names[run.agent]}
+                {run.sourceName && ' · ' + run.sourceName}
                 {run.model && ' / ' + run.model}
               </span>
               <ChevronRight size={14} />

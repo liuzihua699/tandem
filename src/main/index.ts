@@ -1,4 +1,6 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell, session, screen } from 'electron'
+import { adapters } from '../shared/sources.ts'
+import { localCatalog } from './agents/model-catalog.ts'
+import { app, safeStorage, BrowserWindow, dialog, ipcMain, Menu, shell, session, screen } from 'electron'
 import { join, isAbsolute, resolve } from 'node:path'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { writeFile, readFile, stat } from 'node:fs/promises'
@@ -202,6 +204,8 @@ async function handle(req: Request): Promise<unknown> {
       return engine.inspect(req.agent, req.value)
     case 'installAgent':
       return install(join(data, 'agent-tools'), req.agent, req.host, req.distro)
+    case 'sourceGuide':
+      return shell.openExternal(adapters[req.agent].help)
     case 'agentGuide':
       return shell.openExternal(catalog[req.agent].guide)
     case 'nodeGuide':
@@ -215,10 +219,24 @@ async function handle(req: Request): Promise<unknown> {
       }
       return configureAgent(req.agent, req.value, join(data, 'agent-setup', req.agent))
     }
+    case 'modelCatalog': {
+      if (req.sandbox) {
+        const box = db.settings.sandboxes.find(b => b.id === req.sandbox && b.agent === req.agent)
+        if (!box) throw Error('找不到匹配的沙箱。')
+        return localCatalog(req.agent, engine.sandboxes.open(box, req.agent, 'catalog').env)
+      }
+      const cfg = db.settings.agents[req.agent]
+      if (cfg.host === 'wsl') throw Error('当前仅支持读取本机配置。请手动输入 WSL 中的提供方 ID。')
+      return localCatalog(req.agent, process.env)
+    }
     case 'models':
       return discoverModels(req.agent, req.value ?? db.settings.agents[req.agent])
     case 'saveSettings':
-      void Promise.all(engine.settings(req.value).map(a => engine.inspect(a)))
+      void Promise.all(
+        (req.credential ? await engine.enroll(req.value, req.credential) : engine.settings(req.value)).map(
+          a => engine.inspect(a),
+        ),
+      )
       return
     case 'pick': {
       const isDir = req.kind === 'folder',
@@ -391,6 +409,19 @@ else {
             win.webContents.send('tandem:notice', n)
         },
         join(data, 'task-spaces'),
+        {
+          async seal(plain) {
+            if (
+              !(await safeStorage.isAsyncEncryptionAvailable()) ||
+              (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')
+            )
+              throw Error('无系统密钥保护')
+            return safeStorage.encryptStringAsync(plain)
+          },
+          async open(data) {
+            return (await safeStorage.decryptStringAsync(data)).result
+          },
+        },
       )
       ipcMain.handle('tandem:call', async (event, value) => {
         try {

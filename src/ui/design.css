@@ -935,7 +935,8 @@
   transform: rotate(45deg) translateY(-2px);
   margin: 0 5px 0 2px;
 }
-.role-picker[open] summary:after {
+.role-picker[open] > summary:after,
+.role-assignment[open] > summary:after {
   transform: rotate(225deg) translateY(-2px);
 }
 .role-picker summary svg {
@@ -946,19 +947,6 @@
   display: flex;
   flex-direction: column;
   gap: 9px;
-}
-.role-line {
-  display: grid;
-  align-items: center;
-  grid-template-columns: 78px minmax(110px, 1fr) 1.35fr;
-  gap: 9px;
-}
-.role-line > * {
-  min-width: 0;
-}
-.role-line .select select,
-.role-line input {
-  font-size: 12px;
 }
 
 .template-editor {

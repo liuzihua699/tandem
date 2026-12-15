@@ -25,6 +25,7 @@ import {
   CornerUpLeft,
   PenLine,
 } from 'lucide-react'
+import { describeExecution } from '../shared/execution'
 import { botOf } from '../shared/bots'
 import { names } from '../shared/types'
 import type { Trace, RunInfo, Run, Message } from '../shared/types'
@@ -365,7 +366,7 @@ const intro: Record<string, string> = {
   accept: '对照签署版 Spec 和集成结果验证实际行为。人工签收在「产出」中完成。',
 }
 export function Chat() {
-  const { flow: w, selected: s, open, changeTab, exec, act, advance } = useStudio()
+  const { flow: w, selected: s, open, changeTab, exec, act, advance, settings } = useStudio()
   const selectedModel = s.bot?.model ?? s.model
   const [text, setText] = useDraft(draftKey(w.id, s.instanceId || s.id))
   const [submitting, setSubmitting] = useState(false)
@@ -597,9 +598,7 @@ export function Chat() {
                 <AgentIcon agent={agent} />
                 <span
                   className="ellipsis"
-                  title={[botOf(s).name, names[agent], !w.demo && (selectedModel || 'CLI 默认模型')]
-                    .filter(Boolean)
-                    .join(' · ')}
+                  title={botOf(s).name + ' · ' + (w.demo ? names[agent] : describeExecution(settings, s))}
                 >
                   {botOf(s).name} · {names[agent]}
                   {!w.demo && selectedModel ? ' / ' + selectedModel : ''}

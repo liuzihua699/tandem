@@ -7,6 +7,7 @@ import { Stream } from './stream.ts'
 
 export type Command = {
   env?: NodeJS.ProcessEnv
+  redact?: string
   program: string
   args: string[]
   host: 'native' | 'wsl'
@@ -134,6 +135,14 @@ export function nativeCommand(path: string, args: string[]) {
   // The shell receives only fixed CLI switches, a validated model id, and the path to a user-selected npm shim.
   if (/["%!^&|<>\r\n]/.test(path)) throw Error('请使用无特殊字符的 CLI 路径或 .exe')
   const encoded = args.map((a, i) => {
+    if (args[i - 1] === '-c' && /^model_provider=[A-Za-z][a-zA-Z0-9_-]{0,63}$/.test(a)) return a
+    if (
+      args[i - 1] === '-c' &&
+      /^model_providers\.tandem_[0-9a-f]{32}\.(?:name=Tandem|wire_api=responses|env_key=TANDEM_PROVIDER_KEY|base_url=https?:\/\/[a-zA-Z0-9._:\[\]/~-]+)$/i.test(
+        a,
+      )
+    )
+      return a
     // Fixed, generated Codex overrides only. Keep the general model/argument allow-list intact.
     if (
       args[i - 1] === '-c' &&
@@ -268,7 +277,14 @@ export function launch(command: Command, prompt: string, emit: (trace: Trace) =>
     detached: process.platform !== 'win32',
     shell: false,
   })
-  const stream = new Stream(command.agent, emit)
+  const clean = (value: string) => (command.redact ? value.replaceAll(command.redact, '[redacted]') : value)
+  const stream = new Stream(command.agent, trace =>
+    emit(
+      command.redact
+        ? { ...trace, title: clean(trace.title), detail: trace.detail && clean(trace.detail) }
+        : trace,
+    ),
+  )
   let cancelled = false,
     timeout = false,
     ended = false,
@@ -318,7 +334,7 @@ export function launch(command: Command, prompt: string, emit: (trace: Trace) =>
     const err = createInterface({ input: c.stderr, crlfDelay: Infinity })
     out.on('line', l => {
       try {
-        stream.line(l)
+        stream.line(clean(l))
       } catch {
         stream.diagnostic('收到无法解析的 CLI 事件')
       }
@@ -327,13 +343,17 @@ export function launch(command: Command, prompt: string, emit: (trace: Trace) =>
       if (command.marker && l.startsWith(command.marker) && /^\d+$/.test(l.slice(command.marker.length))) {
         pgid = l.slice(command.marker.length)
         if (cancelled || timeout) stop()
-      } else stream.diagnostic(l.replace(/\0/g, ''))
+      } else stream.diagnostic(clean(l.replace(/\0/g, '')))
     })
     const finish = (value: Result) => {
       if (ended) return
       ended = true
       clearTimeout(timer)
-      resolve(value)
+      resolve(
+        command.redact
+          ? { ...value, text: clean(value.text), error: value.error && clean(value.error) }
+          : value,
+      )
     }
     c.on('error', e => finish({ status: 'error', text: '', error: e.message }))
     c.stdin.on('error', e => {

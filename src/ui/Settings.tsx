@@ -9,6 +9,8 @@ import {
   Monitor,
   Network,
   Box,
+  Users,
+  Waypoints,
   Bot as BotIcon,
   Cpu,
   ArrowUpRight,
@@ -18,7 +20,7 @@ import {
   Terminal,
   AlertCircle,
 } from 'lucide-react'
-import { agents, skills, names } from '../shared/types'
+import { agents, skills, names, settingsSchema, type Persona, type ModelSource } from '../shared/types'
 import type { Agent, AgentConfig, Bot, Profile, Probe, Settings, Skill } from '../shared/types'
 import { catalog, packageSpec } from '../shared/catalog'
 import { matt } from '../shared/prompts'
@@ -26,6 +28,10 @@ import { Button, Select, Modal, AgentIcon, cn, api, CopyButton, useStudio } from
 import { AgentSelect, ModelField } from './Agents'
 import { Sandboxes } from './Sandboxes'
 import { BotLibrary, Profiles } from './Library'
+import { Sources, type SourcePicker } from './Sources'
+import { Personas } from './Personas'
+import { withPersona, linkedLibrary } from '../shared/bots'
+import { describeExecution, updateBinding } from '../shared/execution'
 export function AgentPick({
   value,
   onChange,
@@ -37,13 +43,38 @@ export function AgentPick({
 }) {
   return <AgentSelect value={value} change={a => onChange(a!)} inherit={inherit} />
 }
-type Tab = 'sandboxes' | 'desktop' | 'agents' | 'bots' | 'profiles'
-export function SettingsPanel({ tab, initial }: { tab?: Tab; initial?: Agent }) {
+type Tab = 'sandboxes' | 'desktop' | 'agents' | 'bots' | 'profiles' | 'sources' | 'personas'
+export function SettingsPanel({
+  tab,
+  initial,
+  sandbox,
+  pickSource,
+}: {
+  tab?: Tab
+  initial?: Agent
+  sandbox?: string
+  pickSource?: (s: ModelSource) => void
+}) {
   const { open, settings, sync, probes, toast, confirm, newChat, flow, surface } = useStudio()
   const [value, set] = useState(settings)
   const [section, select] = useState<Tab>(tab || 'desktop')
   const [botDraft, editBot] = useState<Bot>()
   const [profileDraft, editProfile] = useState<Profile>()
+  const [cardDraft, editCard] = useState<Persona>()
+  const [picker, setPicker] = useState<SourcePicker | undefined>(() =>
+    initial && tab === 'sources'
+      ? {
+          agent: initial,
+          sandbox,
+          pick: pickSource
+            ? s => {
+                pickSource(s)
+                open(null)
+              }
+            : undefined,
+        }
+      : undefined,
+  )
   const [returnTo, back] = useState<'bots' | 'profiles'>()
   const [a, choose] = useState<Agent>(initial || settings.defaultAgent)
   const [result, show] = useState<Probe>()
@@ -63,11 +94,26 @@ export function SettingsPanel({ tab, initial }: { tab?: Tab; initial?: Agent }) 
     fail('')
     show(undefined)
     select(next)
+    if (next !== 'sources') setPicker(undefined)
     if (agent) choose(agent)
   }
-  async function save(next = value) {
-    await api({ cmd: 'saveSettings', value: next })
-    set(next)
+  function manageSource(agent: Agent, sandbox?: string) {
+    const target = section
+    const pick = (s: ModelSource) => {
+      const route = { agent: s.agent, sandbox: s.sandbox, model: s.models[0], sourceId: s.id }
+      if (target === 'bots' && botDraft) editBot(updateBinding(botDraft, route).bot)
+      if (target === 'profiles' && profileDraft) editProfile({ ...profileDraft, ...route })
+      navigate(target)
+    }
+    setPicker({ agent, sandbox, pick })
+    navigate('sources')
+  }
+  async function save(next = value, credential?: { id: string; secret: string }) {
+    const parsed = settingsSchema.safeParse(next)
+    if (!parsed.success) throw Error('请检查设置 · ' + parsed.error.issues[0].message)
+    const updated = linkedLibrary(parsed.data)
+    await api({ cmd: 'saveSettings', value: updated, credential })
+    set(updated)
     await sync()
     toast('设置已保存')
   }
@@ -182,8 +228,10 @@ export function SettingsPanel({ tab, initial }: { tab?: Tab; initial?: Agent }) 
         <aside className="choice-list">
           {menu('desktop', '通用', Monitor)}
           {menu('bots', 'Bots', BotIcon)}
+          {menu('personas', '角色库', Users)}
           {menu('profiles', '执行器方案', Cpu)}
           {menu('sandboxes', 'Agent 沙箱', Box)}
+          {menu('sources', '模型来源', Waypoints)}
           <button
             disabled={!!busy}
             className="choice"
@@ -226,7 +274,20 @@ export function SettingsPanel({ tab, initial }: { tab?: Tab; initial?: Agent }) 
           ))}
         </aside>
         <div className="choice-detail form" key={section + a}>
-          {section === 'sandboxes' ? (
+          {section === 'sources' ? (
+            <Sources value={value} save={save} initial={picker} />
+          ) : section === 'personas' ? (
+            <Personas
+              value={value}
+              save={save}
+              draft={cardDraft}
+              edit={editCard}
+              createBot={p => {
+                editBot(withPersona({ id: crypto.randomUUID(), name: '', role: '', instructions: '' }, p))
+                navigate('bots')
+              }}
+            />
+          ) : section === 'sandboxes' ? (
             <Sandboxes value={value} busy={busy} setBusy={setBusy} save={save} />
           ) : section === 'bots' ? (
             <BotLibrary
@@ -234,6 +295,8 @@ export function SettingsPanel({ tab, initial }: { tab?: Tab; initial?: Agent }) 
               save={save}
               draft={botDraft}
               edit={editBot}
+              manageRoles={() => navigate('personas')}
+              manageSource={manageSource}
               configure={id => {
                 back('bots')
                 navigate('agents', id)
@@ -245,6 +308,7 @@ export function SettingsPanel({ tab, initial }: { tab?: Tab; initial?: Agent }) 
               save={save}
               draft={profileDraft}
               edit={editProfile}
+              manageSource={manageSource}
               configure={id => {
                 back('profiles')
                 navigate('agents', id)
@@ -267,12 +331,37 @@ export function SettingsPanel({ tab, initial }: { tab?: Tab; initial?: Agent }) 
                   </Select>
                 </label>
                 <label>
-                  新建 Bot 与对话的默认 Agent
+                  工作台默认方案
+                  <Select
+                    aria-label="工作台默认方案"
+                    value={value.defaultProfileId || ''}
+                    onChange={e => set({ ...value, defaultProfileId: e.target.value || undefined })}
+                  >
+                    <option value="">使用常规 Agent</option>
+                    {value.profiles.map(p => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+              </div>
+              <div className="installer-box workspace-default">
+                <div className="row">
+                  <b className="grow">{value.defaultProfileId ? '默认执行方式' : '默认 Agent'}</b>
+                  <button className="text-action" onClick={() => navigate('profiles')}>
+                    管理执行器方案
+                  </button>
+                </div>
+                {value.defaultProfileId ? (
+                  <strong>{describeExecution(value, {})}</strong>
+                ) : (
                   <AgentPick
                     value={value.defaultAgent}
                     onChange={defaultAgent => set({ ...value, defaultAgent })}
                   />
-                </label>
+                )}
+                <small>用于新对话和跟随工作台的 Bot，已有节点与对话保留原配置。</small>
               </div>
               <div className="field-grid">
                 <label>
@@ -305,12 +394,12 @@ export function SettingsPanel({ tab, initial }: { tab?: Tab; initial?: Agent }) 
                 <button onClick={() => navigate('profiles')}>
                   <Cpu size={17} />
                   <span>执行器方案</span>
-                  <small>组合 Agent 与模型</small>
+                  <small>组合环境、Agent 和模型</small>
                 </button>
                 <button onClick={() => navigate('bots')}>
                   <BotIcon size={17} />
                   <span>Bots</span>
-                  <small>设置角色和指令</small>
+                  <small>组合角色和执行器</small>
                 </button>
                 <button onClick={() => leave(() => open({ name: 'templates' }))}>
                   <Network size={17} />

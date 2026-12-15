@@ -14,6 +14,12 @@ import { catalog } from '../src/shared/catalog.ts'
 import { discoverModels } from '../src/main/agents/install.ts'
 
 const argv = process.argv.slice(2)
+const custom = argv[0] === '--gateway'
+const byProfile = argv[0] === '--profile'
+const routes = argv[0] === '--sources' || custom || byProfile
+if (routes) argv.shift()
+if ((byProfile || custom) && argv.some(a => a !== 'codex'))
+  throw Error('Use --profile codex or --gateway codex')
 if (!argv.length || argv.some(a => !agents.includes(a))) throw Error('Pass CLI ids: ' + agents.join(', '))
 const folder = mkdtempSync(join(tmpdir(), 'tandem-loopback-'))
 const cliRoot = resolve('.local', 'cli-check')
@@ -23,6 +29,7 @@ const sandbox = (...args) => {
   return dest
 }
 const requests = []
+const managedKey = 'tandem-synthetic-' + crypto.randomUUID()
 const answer = 'LOCAL_TANDEM_OK'
 const user = 'TANDEM_LOCAL_PROMPT'
 const server = createServer(async (req, res) => {
@@ -41,7 +48,13 @@ const server = createServer(async (req, res) => {
   try {
     data = JSON.parse(body)
   } catch {}
-  requests.push({ path, body, model: data.model })
+  requests.push({
+    path,
+    body,
+    model: data.model,
+    usesKey:
+      Object.values(req.headers).some(h => String(h).includes(managedKey)) || req.url.includes(managedKey),
+  })
   const sse = (event, value) =>
     res.write((event ? 'event: ' + event + '\n' : '') + 'data: ' + JSON.stringify(value) + '\n\n')
   const sendJson = value => {
@@ -215,8 +228,15 @@ json(join(sandbox('pi'), 'models.json'), {
 writeFileSync(
   join(sandbox('codex'), 'config.toml'),
   [
-    'model_provider = "fixture"',
+    routes ? 'model_provider = "unused"' : 'model_provider = "fixture"',
     'model = "tandem-test"',
+    '[model_providers.unused]',
+    'name = "Should not run"',
+    'base_url = "http://127.0.0.1:1/v1"',
+    'env_key = "LOCAL_FIXTURE_KEY"',
+    'wire_api = "responses"',
+    'request_max_retries = 0',
+    'stream_max_retries = 0',
     '[model_providers.fixture]',
     'name = "Local"',
     'base_url = "' + base + '/v1"',
@@ -226,6 +246,7 @@ writeFileSync(
     'stream_max_retries = 0',
   ].join('\n'),
 )
+if (byProfile) writeFileSync(join(sandbox('codex'), 'work.config.toml'), 'model_provider = "fixture"\n')
 const openConfig = {
   providers: {
     fixture: {
@@ -284,13 +305,52 @@ async function check(a) {
   const config = structuredClone(defaults)
   config.agents[a] = { host: 'native', executable: exe, distro: '', model: models[a] ?? 'tandem-test' }
   config.timeout = 1
+  const gateway = ['claude', 'gemini', 'copilot'].includes(a) || (custom && a === 'codex')
+  const source = {
+    id: crypto.randomUUID(),
+    agent: a,
+    mode: byProfile ? 'profile' : gateway ? 'gateway' : 'provider',
+    target: byProfile
+      ? 'work'
+      : gateway
+        ? base + (a === 'copilot' || a === 'codex' ? '/v1' : '')
+        : a === 'qwen'
+          ? 'openai'
+          : 'fixture',
+    name: 'Fixture ' + a,
+    models: [config.agents[a].model.replace(/^fixture\//, '')],
+  }
+  const route = routes ? { sourceId: source.id, model: source.models[0] } : {}
+  if (routes) {
+    config.sources = [source]
+    config.profiles = [{ id: 'loopback', name: 'Mock', agent: a, ...route }]
+    config.defaultProfileId = 'loopback'
+    if (gateway) {
+      const stale = {
+        codex: 'OPENAI_BASE_URL',
+        claude: 'ANTHROPIC_BASE_URL',
+        gemini: 'GOOGLE_GEMINI_BASE_URL',
+        copilot: 'COPILOT_PROVIDER_BASE_URL',
+      }
+      process.env[stale[a]] = 'http://127.0.0.1:1'
+    }
+  }
+  let saved
   const engine = new Engine(
     db,
     () => '',
     () => {},
     sandbox('worktrees'),
+    {
+      seal: async v => {
+        saved = v
+        return Buffer.from('fixture')
+      },
+      open: async () => saved,
+    },
   )
-  engine.settings(config)
+  if (gateway && routes) await engine.enroll(config, { id: source.id, secret: managedKey })
+  else engine.settings(config)
   try {
     const test = async (flow, id, input) => {
       const rid = engine.run(flow, id, input)
@@ -315,6 +375,23 @@ async function check(a) {
         requests.some(req => req.body.includes(input)),
         'Input did not reach the mock',
       )
+      if (routes) {
+        assert.equal(result.sourceId, source.id)
+        assert.equal(result.sourceName, source.name)
+        const matches = requests.filter(r => r.body.includes(input))
+        assert.ok(
+          matches.some(r => r.model === result.model || r.path.includes('/' + result.model + ':')),
+          'Local provider received unexpected model ' + matches.map(r => r.model || r.path).join(','),
+        )
+        if (gateway) assert.ok(!result.command.includes(base))
+        if (gateway)
+          assert.ok(
+            matches.some(r => r.usesKey),
+            'Selected provider did not receive its fixture key',
+          )
+        assert.ok(!JSON.stringify(result).includes(key))
+        assert.ok(!JSON.stringify(result).includes(managedKey))
+      }
       console.log(
         'PASS',
         a,
@@ -326,22 +403,36 @@ async function check(a) {
           .join(', '),
       )
     }
-    const chat = engine.chat({ root: '', agent: a })
+    const chat = engine.chat({ root: '', agent: a, ...route })
     await test(chat.id, 'dialog', user)
     if (a === 'dsh') {
       assert.ok(
         requests.some(q => q.body.includes(user) && q.model === 'alternative-test'),
         'Model override did not take effect',
       )
-      const first = engine.create({ name: 'A', agent: a, root: sandbox('a'), goal: 'test' })
-      const second = engine.create({ name: 'B', agent: a, root: sandbox('b'), goal: 'test' })
+      const first = engine.create({
+        name: 'A',
+        agent: routes ? undefined : a,
+        root: sandbox('a'),
+        goal: 'test',
+      })
+      const second = engine.create({
+        name: 'B',
+        agent: routes ? undefined : a,
+        root: sandbox('b'),
+        goal: 'test',
+      })
       for (const [w, model] of [
         [first, 'fixture/tandem-test'],
         [second, 'fixture/alternative-test'],
       ]) {
-        const n = w.steps.find(s => s.id === 'read')
-        n.model = model
-        db.save(w)
+        engine.change(w.id, {
+          type: 'assign',
+          id: 'read',
+          agent: a,
+          ...route,
+          model: routes ? model.split('/')[1] : model,
+        })
       }
       requests.length = 0
       await Promise.all([test(first.id, 'read', 'TANDEM_MODEL_A'), test(second.id, 'read', 'TANDEM_MODEL_B')])
@@ -357,14 +448,14 @@ async function check(a) {
       )
       requests.length = 0
       const project = engine.create(
-        { name: 'Loopback', agent: a, root: sandbox('test-project'), goal: 'test' },
+        { name: 'Loopback', agent: routes ? undefined : a, root: sandbox('test-project'), goal: 'test' },
         [{ name: 'Local', content: 'FIELD_MATERIAL' }],
       )
       await test(project.id, 'read', 'LOCAL_PROJECT_PROMPT')
       assert.ok(requests.some(q => q.body.includes('FIELD_MATERIAL')))
       assert.ok(requests.every(q => !q.body.includes(second)))
     }
-    if (catalog[a].list) {
+    if (!routes && catalog[a].list) {
       const ids = await discoverModels(a, config.agents[a])
       console.log('MODEL LIST', a, ids.length, ids.slice(0, 3))
     }

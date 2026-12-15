@@ -149,17 +149,19 @@ function UsageChart({
   )
 }
 
-type Group = 'model' | 'agent' | 'source' | 'log'
+type Group = 'model' | 'agent' | 'source' | 'log' | 'provider'
 const groupBy = (r: UsageRow, g: Group, project: boolean) =>
   g === 'model'
     ? modelName(r)
-    : g === 'agent'
-      ? names[r.agent]
-      : g === 'source'
-        ? project
-          ? r.node
-          : r.flow
-        : r.id
+    : g === 'provider'
+      ? r.sourceId || 'cli/' + r.agent + '/' + (r.sandbox || '')
+      : g === 'agent'
+        ? names[r.agent]
+        : g === 'source'
+          ? project
+            ? r.node
+            : r.flow
+          : r.id
 function Details({
   rows,
   project,
@@ -172,7 +174,13 @@ function Details({
   metric: Metric
 }) {
   const [tab, set] = useState<Group>('model')
-  const tabs = { model: '模型', agent: 'Agent', source: project ? '节点' : '需求与对话', log: '运行明细' }
+  const tabs = {
+    model: '模型',
+    agent: 'Agent',
+    provider: '模型来源',
+    source: project ? '节点' : '需求与对话',
+    log: '运行明细',
+  }
   const [limit, more] = useState(10)
   const groups = useMemo(() => {
     const by = new Map<string, UsageRow[]>()
@@ -189,18 +197,20 @@ function Details({
   return (
     <div className="usage-details">
       <div className="usage-tabs">
-        {(Object.keys(tabs) as Group[]).map(t => (
-          <button
-            key={t}
-            aria-pressed={tab === t}
-            onClick={() => {
-              set(t)
-              more(10)
-            }}
-          >
-            {tabs[t]}
-          </button>
-        ))}
+        {(Object.keys(tabs) as Group[])
+          .filter(t => t !== 'provider' || tab === 'provider' || rows.some(r => r.sourceId || r.sandbox))
+          .map(t => (
+            <button
+              key={t}
+              aria-pressed={tab === t}
+              onClick={() => {
+                set(t)
+                more(10)
+              }}
+            >
+              {tabs[t]}
+            </button>
+          ))}
       </div>
       <div className="usage-scroll">
         <table>
@@ -217,7 +227,14 @@ function Details({
           </thead>
           <tbody>
             {groups.slice(0, limit).map(({ key, first: r, s }) => {
-              const title = tab === 'source' || log ? (project ? r.title : r.name) : key
+              const title =
+                tab === 'provider'
+                  ? [r.sourceName || '跟随 CLI', names[r.agent], r.sandbox].filter(Boolean).join(' · ')
+                  : tab === 'source' || log
+                    ? project
+                      ? r.title
+                      : r.name
+                    : key
               return (
                 <tr key={key}>
                   <td title={title}>
@@ -233,7 +250,11 @@ function Details({
                   </td>
                   <td>
                     {log ? (
-                      <span title={names[r.agent] + ' / ' + modelName(r)}>
+                      <span
+                        title={[names[r.agent], r.sandbox, r.sourceName, modelName(r)]
+                          .filter(Boolean)
+                          .join(' / ')}
+                      >
                         {names[r.agent]} / {modelName(r)}
                       </span>
                     ) : (

@@ -28,6 +28,7 @@ import { sandboxTools, uniqueReaderDomains } from '../shared/mcp'
 import { McpGrants, McpOverview } from './Mcp'
 import { catalog, packageSpec } from '../shared/catalog'
 import { matt } from '../shared/prompts'
+import { defaultExecution } from '../shared/bots'
 import { AgentSelect } from './Agents'
 import { AgentIcon, Button, IconButton, cn, api, useStudio } from './ui'
 
@@ -45,7 +46,8 @@ export function Sandboxes({ value, busy, setBusy, save }: Props) {
   const [checked, mark] = useState<Record<string, string>>({})
   const input = useRef<HTMLInputElement>(null)
   const existing = draft && value.sandboxes.find(b => b.id === draft.id)
-  const linked = (box: Sandbox) => [...value.profiles, ...value.bots].filter(b => b.sandbox === box.id)
+  const linked = (box: Sandbox) =>
+    [...value.profiles, ...value.bots, ...value.sources].filter(b => b.sandbox === box.id)
   async function action(box: Sandbox, op: 'configure' | 'check' | 'folder') {
     setBusy(box.id)
     fail('')
@@ -396,7 +398,13 @@ export function Sandboxes({ value, busy, setBusy, save }: Props) {
           className="primary"
           disabled={!!busy}
           onClick={() => {
-            edit({ id: crypto.randomUUID(), agent: 'codex', name: '', servers: [], skills: [] })
+            edit({
+              id: crypto.randomUUID(),
+              agent: defaultExecution(value).agent,
+              name: '',
+              servers: [],
+              skills: [],
+            })
             fail('')
           }}
         >

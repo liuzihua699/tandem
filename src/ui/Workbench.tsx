@@ -1,3 +1,5 @@
+import { resolvedBot } from '../shared/bots'
+import { execution } from '../shared/execution'
 import { useState } from 'react'
 import { Usage } from './Usage'
 import { usePins, pin } from './pins'
@@ -267,18 +269,16 @@ export function Workbench() {
               </IconButton>
             </div>
             <div className="quick-bots">
-              {settings.bots.slice(0, 3).map(b => (
-                <button
-                  key={b.id}
-                  onClick={() =>
-                    newChat({ agent: b.agent || settings.defaultAgent, root: '', bot: b, model: b.model })
-                  }
-                >
-                  <Sparkles size={15} />
-                  <span className="ellipsis">{b.name}</span>
-                  <ArrowUpRight size={13} />
-                </button>
-              ))}
+              {settings.bots
+                .slice(0, 3)
+                .map(b => resolvedBot(settings, b))
+                .map(b => (
+                  <button key={b.id} onClick={() => newChat({ ...execution(settings, b), root: '', bot: b })}>
+                    <Sparkles size={15} />
+                    <span className="ellipsis">{b.name}</span>
+                    <ArrowUpRight size={13} />
+                  </button>
+                ))}
               {available.map(a => (
                 <button
                   key={a}

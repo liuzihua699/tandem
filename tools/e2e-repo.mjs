@@ -298,13 +298,18 @@ try {
   await p.getByLabel('自动返修', { exact: true }).selectOption('1')
   await p.waitForTimeout(420)
   await captureHidden(app, resolve('artifacts/20-parallel-plan.png'))
-  await p.locator('.role-picker summary').click()
+  await p.locator('.role-picker > summary').click()
+  await p.locator('.role-assignment > summary').filter({ hasText: '审查与复核' }).click()
   await p.getByLabel('审查与复核 Bot', { exact: true }).selectOption('api-reviewer')
   assert.equal(await p.getByLabel('审查与复核执行器', { exact: true }).inputValue(), 'dsh')
   assert.equal(
     await p.getByLabel('审查与复核模型', { exact: true }).inputValue(),
     'deepseek-official/deepseek-flash',
   )
+  await p.locator('.role-assignment > summary').filter({ hasText: '实现与自测' }).click()
+  await p.getByLabel('实现与自测 Bot', { exact: true }).selectOption('api-builder')
+  await p.getByLabel('实现与自测恢复跟随任务', { exact: true }).click()
+  assert.equal(await p.getByLabel('实现与自测 Bot', { exact: true }).inputValue(), '')
   await p.getByLabel('实现与自测 Bot', { exact: true }).selectOption('api-builder')
   assert.equal(await p.getByLabel('实现与自测执行器', { exact: true }).inputValue(), 'claude')
   assert.equal(await p.getByLabel('实现与自测模型', { exact: true }).inputValue(), 'sonnet')
