@@ -28,7 +28,7 @@ import { Button, IconButton, cn, useStudio, when, AgentIcon } from './ui'
 
 const statuses = {
   running: '运行中',
-  attention: '待我处理',
+  attention: '待处理',
   ready: '待推进',
   failed: '需检查',
   done: '已完成',
@@ -180,7 +180,7 @@ export function Workbench() {
                       </span>
                       <span className={cn('job-status', status)}>
                         <StateIcon size={13} />
-                        {statuses[status]}
+                        {j.attentionLabel || statuses[status]}
                       </span>
                       <span className="cell-lines">
                         <b className="ellipsis">{j.stage || '尚未编排'}</b>

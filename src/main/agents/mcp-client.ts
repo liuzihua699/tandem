@@ -52,7 +52,7 @@ export async function openService(
   try {
     const init = await transport.request('initialize', {
       protocolVersion: '2025-06-18',
-      clientInfo: { name: 'Tandem', version: '1.6.0' },
+      clientInfo: { name: 'Tandem', version: '1.7.0' },
       capabilities: {},
     })
     if (!init.capabilities) throw Error('无法完成 MCP 协议握手。')

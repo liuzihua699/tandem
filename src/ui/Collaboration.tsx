@@ -1,3 +1,4 @@
+import { revisionText } from '../shared/resolution'
 import { useEffect, useState } from 'react'
 import {
   ArrowRight,
@@ -16,7 +17,7 @@ import {
 } from 'lucide-react'
 import { names, phases } from '../shared/types'
 import type { Step, DeliveryPreview } from '../shared/types'
-import { executor, latest, output, stagesOf, displayText, materialsFor } from '../shared/workflow'
+import { executor, latest, output, stagesOf, materialsFor } from '../shared/workflow'
 import {
   api,
   Button,
@@ -175,7 +176,7 @@ export function Handoff({ step: s }: { step: Step }) {
         )}
         <details className="input-details">
           <summary>预览交付正文</summary>
-          <pre>{displayText(output(s))}</pre>
+          <pre>{r && !s.stale ? revisionText(r, 'handoff') : ''}</pre>
         </details>
         <p className="hint">只在本机工作流间复制产物和来源信息。运行接收节点时，其执行器可读取交付正文。</p>
       </div>

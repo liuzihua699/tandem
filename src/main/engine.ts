@@ -26,10 +26,12 @@ import {
   blockers,
   workspaceOf,
   materialsFor,
+  consultationRequest,
   sandboxOf,
 } from '../shared/workflow.ts'
 import { Spaces } from './spaces.ts'
 import { deliver } from '../shared/delivery.ts'
+import { pendingReason, isExecution } from '../shared/resolution.ts'
 import { compose, defaultsFor } from '../shared/prompts.ts'
 import { names } from '../shared/types.ts'
 import { blankId, defaultId, templateInfo } from '../shared/templates.ts'
@@ -64,6 +66,9 @@ type Active = {
   write: boolean
   cancelled: boolean
   consulting?: boolean
+  mayInvestigate?: boolean
+  consultFor?: string
+  scheduled?: boolean
   space?: string
   stop?: () => void
 }
@@ -348,11 +353,15 @@ export class Engine {
       op = { ...op, repositories: this.repositoryPaths(op.repositories) }
     change(w, op, this.db.settings)
     this.db.save(w)
+    if ((op.type === 'auto' && !op.enabled) || (op.type === 'write' && !op.allow)) this.vetoRetries(flow)
     if (w.auto) this.queued.add(flow)
     else this.queued.delete(flow)
     this.refresh(flow)
     this.tick()
     return this.db.active(flow)
+  }
+  private vetoRetries(flow: string) {
+    for (const task of this.active.values()) if (task.flow === flow) task.mayInvestigate = false
   }
   private allowed(w: Workflow, s: Step) {
     const root = key(workspaceOf(w, s) || w.id)
@@ -408,6 +417,16 @@ export class Engine {
     }
   }
   consult(flow: string, id: string, to: string, question: string, attach: boolean) {
+    return this.askPeer(flow, id, to, question, attach)
+  }
+  private askPeer(
+    flow: string,
+    id: string,
+    to: string,
+    question: string,
+    attach: boolean,
+    consultFor?: string,
+  ) {
     if (this.closed) throw Error('窗口正在关闭')
     if (!question.trim() || to === id) throw Error('请填写问题，并选择其他节点')
     const w = this.db.active(flow),
@@ -415,6 +434,12 @@ export class Engine {
       peer = node(w, to),
       settings = this.db.settings
     this.editable(flow)
+    if (consultFor) {
+      const request = consultationRequest(w, source)
+      if (request?.run !== consultFor || request.to !== to || request.question !== question || attach)
+        throw Error('上游或产出版本已改变')
+      if (isWrite(source) && !w.writeAllowed) throw Error('请先授权在项目目录写入')
+    }
     if (w.exchanges?.some(q => q.from === id && q.status === 'running'))
       throw Error('当前节点正在等待协作回复')
     if (this.active.size >= settings.concurrency) throw Error('已达到并发上限，请等待当前执行结束')
@@ -437,7 +462,7 @@ export class Engine {
       '这是节点间的一次只读协作。以「' +
       peer.title +
       '」的视角回答「' +
-      source.title +
+      (consultFor ? '下游节点' : source.title) +
       '」提出的问题。只提供意见、证据与待确认点，不执行对方的开发任务，不替任何节点确认，也不递归调用其他 Agent。'
     const user = JSON.stringify(
       {
@@ -472,6 +497,7 @@ export class Engine {
     ;(w.exchanges ??= []).push({
       id: runId,
       from: id,
+      followUpOf: consultFor,
       to,
       fromTitle: source.title,
       toTitle: peer.title,
@@ -484,7 +510,14 @@ export class Engine {
       model,
       status: 'running',
     })
-    notice(source, '向「' + peer.title + '」发起协作')
+    if (consultFor) {
+      source.status = 'running'
+      source.runId = runId
+    }
+    notice(
+      source,
+      (consultFor ? '自动排查 · 只读询问「' : '向「') + peer.title + (consultFor ? '」' : '」发起协作'),
+    )
     source.messages.at(-1)!.runId = runId
     w.updated = start
     this.db.start(w, info, prompt)
@@ -495,13 +528,26 @@ export class Engine {
       write: cautious(agent),
       cancelled: false,
       consulting: true,
+      consultFor,
+      mayInvestigate: !!consultFor,
+      scheduled: w.auto,
     }
     this.active.set(runId, task)
     this.refresh(flow)
     void this.execute(task, w, proxy, prompt, user, info, settings)
     return runId
   }
-  run(flow: string, id: string, text: string) {
+  run(flow: string, id: string, text: string, consultRevision?: string) {
+    if (consultRevision) {
+      const w = this.db.active(flow)
+      const request = consultationRequest(w, node(w, id))
+      if (text.trim() || request?.revision !== consultRevision)
+        throw Error('协作请求或版本已改变，请刷新节点')
+      return this.askPeer(flow, id, request.to, request.question, false, request.run)
+    }
+    return this.executeNode(flow, id, text)
+  }
+  private executeNode(flow: string, id: string, text: string, followUpOf?: string) {
     if (this.closed) throw Error('窗口正在关闭')
     this.editable(flow)
     const w = this.db.active(flow),
@@ -511,18 +557,21 @@ export class Engine {
     if (this.active.size >= settings.concurrency) throw Error('已达到并发上限，请等待当前执行结束')
     if (!this.allowed(w, s)) throw Error('同一工程正在使用中。为避免并发写入，请在本次运行结束后操作。')
     if (w.chat && !text.trim()) throw Error('请先输入消息')
-    const user = text.trim() || defaultsFor[s.kind]
+    const user = followUpOf
+      ? '自动排查 · 1/1。沿已有证据继续调查，遵守原节点权限和验收要求。'
+      : text.trim() || defaultsFor[s.kind]
     if (w.chat && w.name === '新对话' && !s.messages.length)
       w.name = Array.from(user.replace(/\s+/g, ' ')).slice(0, 32).join('')
     if (s.kind === 'ask' && s.messages.slice(s.startIndex).some(m => m.role === 'ai') && !text.trim())
       throw Error('请回答上一条问题')
-    const prompt = compose(w, s, user, this.load, settings)
+    const prompt = compose(w, s, user, this.load, settings, !!followUpOf)
     if (prompt.length > 650000) throw Error('本次上下文过长，请精简资料或拆分工作流。没有截断或发送。')
     const runId = crypto.randomUUID()
-    begin(w, id, user, runId)
+    begin(w, id, user, runId, !!followUpOf)
     const agent = executor(w, s)
     const model = effectiveModel(agent, s, agent === 'demo' ? '' : settings.agents[agent].model)
     const info: RunInfo = {
+      followUpOf,
       bot: w.chat && !s.bot ? undefined : botSummary(s),
       id: runId,
       node: id,
@@ -541,6 +590,8 @@ export class Engine {
       id,
       root: key(workspaceOf(w, s) || w.id),
       space: s.space,
+      mayInvestigate: !!w.autoResolve && !followUpOf && !text.trim() && !w.demo && !w.chat && isExecution(s),
+      scheduled: w.auto,
       write: isWrite(s) || cautious(agent),
       cancelled: false,
     }
@@ -750,6 +801,12 @@ export class Engine {
         q.status = result.status
         q.error = result.error
         q.reply = result.text
+        const source = node(latest, q.from)
+        if (task.consultFor && source.runId === r.id) {
+          source.runId = undefined
+          source.status = 'waiting'
+          source.updated = Date.now()
+        }
         latest.updated = Date.now()
         notice(node(latest, q.from), '协作 · ' + q.toTitle + (q.status === 'success' ? ' 已回复' : ' 未完成'))
       }
@@ -769,6 +826,32 @@ export class Engine {
       detail: r.error,
     })
     this.db.finish(latest, r)
+    if (
+      task.mayInvestigate &&
+      !this.closed &&
+      !task.cancelled &&
+      result.status === 'success' &&
+      latest.autoResolve &&
+      (!task.scheduled || latest.auto)
+    ) {
+      const current = node(latest, task.id)
+      const reason = pendingReason(current)
+      if (
+        (reason?.kind === 'technical' || reason?.kind === 'upstream') &&
+        current.revisions.at(-1)?.runId === (task.consultFor ?? r.id) &&
+        (!isWrite(current) || latest.writeAllowed) &&
+        current.kind !== 'review'
+      ) {
+        try {
+          const request = !task.consultFor && consultationRequest(latest, current)
+          if (request) this.askPeer(latest.id, current.id, request.to, request.question, false, request.run)
+          else this.executeNode(latest.id, current.id, '', task.consultFor ?? r.id)
+        } catch (err) {
+          notice(current, '未启动自动排查 · ' + message(err))
+          this.db.save(latest)
+        }
+      }
+    }
     this.refresh(w.id)
     this.tick()
   }
@@ -776,6 +859,7 @@ export class Engine {
     const w = this.db.active(flow)
     w.auto = false
     this.queued.delete(flow)
+    this.vetoRetries(flow)
     this.db.save(w)
     for (const [run, task] of this.active)
       if (task.flow === flow && (!id || task.id === id) && (!runId || run === runId)) {

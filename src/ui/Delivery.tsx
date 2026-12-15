@@ -39,6 +39,8 @@ import type { Step } from '../shared/types'
 import { names } from '../shared/types'
 import { Button, Empty, Glyph, IconButton, StateTag, cn, duration, state, useStudio } from './ui'
 
+import { ReleaseList } from './Resolution'
+import { isExecution, needsChoice, pendingReason } from '../shared/resolution'
 export function Delivery() {
   const { flow: w, settings, open, changePhase, exportDoc, runs, focus, select } = useStudio()
   const [showAll, toggle] = useState(false)
@@ -55,6 +57,8 @@ export function Delivery() {
         s.status === 'cancelled' ||
         (s.status === 'idle' && (isManual(s) || s.feedback || s.kind === 'challenge'))),
   )
+  const technical = issues.filter(n => isExecution(n) && !needsChoice(n))
+  const attention = issues.filter(n => !technical.includes(n))
   const spec = steps.find(n => n.kind === 'spec'),
     clauses = specItems(spec)
   const assignment = assignedTo(w, spec)
@@ -74,6 +78,7 @@ export function Delivery() {
   const visible = gates.filter(n =>
     filter === 'open' ? n.status !== 'done' : filter === 'proof' ? missing(n) : true,
   )
+  const investigations = runs.filter(r => r.followUpOf).length
   const reworks = w.exchanges?.filter(e => e.revision).length ?? 0
   return (
     <div className="library delivery">
@@ -120,7 +125,7 @@ export function Delivery() {
               正在运行
             </span>
             <b>
-              {live.length + (w.exchanges?.filter(e => e.status === 'running').length ?? 0)}
+              {live.length + (w.exchanges?.filter(e => !e.followUpOf && e.status === 'running').length ?? 0)}
               <em> / {settings.concurrency}</em>
             </b>
             <small>{eligible.filter(n => !isManual(n) && n.kind !== 'challenge').length} 个就绪节点</small>
@@ -146,34 +151,41 @@ export function Delivery() {
           </div>
         </div>
         <Usage key={w.id} flow={w.id} />
-        {!!issues.length && (
-          <div className="work-queue">
-            <div className="row">
-              <CircleAlert size={16} />
-              <b className="grow">需要你处理</b>
-              {issues.length > 3 && (
-                <button onClick={() => toggle(!showAll)}>
-                  {showAll ? '收起' : '查看全部 ' + issues.length}
-                  <ChevronDown size={14} />
-                </button>
-              )}
-            </div>
-            {issues.slice(0, showAll ? undefined : 3).map(n => (
-              <button key={n.id} onClick={() => focus(n.id)}>
-                <span className="ellipsis grow">{workLabel(w, n)}</span>
-                <StateTag w={w} s={n} plain />
-                <ArrowRight size={14} />
-              </button>
-            ))}
-          </div>
+        {[attention, technical].map(
+          (queue, i) =>
+            !!queue.length && (
+              <div className={cn('work-queue', i === 1 && 'technical-queue')} key={i}>
+                <div className="row">
+                  <CircleAlert size={16} />
+                  <b className="grow">{i === 0 ? '需要你处理' : '技术排查与验证'}</b>
+                  {queue.length > 3 && (
+                    <button onClick={() => toggle(!showAll)}>
+                      {showAll ? '收起' : '查看全部 ' + queue.length}
+                      <ChevronDown size={14} />
+                    </button>
+                  )}
+                </div>
+                {queue.slice(0, showAll ? undefined : 3).map(n => (
+                  <button key={n.id} onClick={() => focus(n.id)}>
+                    <span className="ellipsis grow" title={workLabel(w, n)}>
+                      {pendingReason(n)?.summary || workLabel(w, n)}
+                    </span>
+                    <StateTag w={w} s={n} plain />
+                    <ArrowRight size={14} />
+                  </button>
+                ))}
+              </div>
+            ),
         )}
+        <ReleaseList expanded />
         <section className="delivery-section">
           <div className="row delivery-title">
             <h3 className="grow">阶段进度</h3>
             {w.tickets.length > 0 && (
               <small>
                 {activePlan(w) ? '任务完成 ' : '计划待确认 · 旧任务 '}
-                {done}/{tasks.length}　·　自动返修 {reworks} 次
+                {done}/{tasks.length}
+                {investigations > 0 && '　·　自动排查 ' + investigations + ' 次'}　·　审查返修 {reworks} 次
               </small>
             )}
           </div>

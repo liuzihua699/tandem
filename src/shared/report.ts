@@ -1,4 +1,5 @@
 import type { Workflow, Step, RunInfo } from './types.ts'
+import { releaseChecks, waitingLabel, pendingReason } from './resolution.ts'
 import { names } from './types.ts'
 import {
   checklist,
@@ -54,7 +55,7 @@ const labels = {
   done: '已完成',
 }
 function status(s: Step) {
-  if (s.status === 'waiting' && needsVerdict(s)) return '需复核'
+  if (s.status === 'waiting' && needsVerdict(s)) return waitingLabel(s)
   if (s.status === 'idle' && s.stale) return '需重跑'
   return labels[s.status]
 }
@@ -202,6 +203,25 @@ export function report(w: Workflow, runs: RunInfo[]) {
       ),
     )
   }
+  const issues = w.steps.flatMap(s => {
+    const reason = pendingReason(s)
+    return reason ? [[s.title, waitingLabel(s), reason.summary, reason.impact, reason.next]] : []
+  })
+  if (issues.length) sections.push('## 尚未解决', table(['节点', '状态', '问题', '影响', '建议'], issues))
+  const preflight = releaseChecks(w)
+  if (preflight.length)
+    sections.push(
+      '## 上线前核验',
+      '本地验收和目标环境核验分开记录。未核验的事项不代表已经通过。',
+      table(
+        ['节点', '核验事项', '核验记录'],
+        preflight.map(c => [
+          c.step.title,
+          c.text,
+          c.verified ? date(c.verified.at) + ' · ' + c.verified.note : '待核验',
+        ]),
+      ),
+    )
   if (checks.length)
     sections.push(
       '## 人工验收清单',

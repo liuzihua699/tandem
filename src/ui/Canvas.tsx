@@ -301,7 +301,7 @@ export function Toolbar() {
   const { flow: w, open, phase, page, changePage, act, confirm, toast, focus, panel, selected } = useStudio()
   const runCount =
     w.steps.filter(n => n.status === 'running').length +
-    (w.exchanges?.filter(n => n.status === 'running').length ?? 0)
+    (w.exchanges?.filter(n => !n.followUpOf && n.status === 'running').length ?? 0)
   const next = nextStep(w)
   const showTarget = !!w.steps.length && (!panel || selected.id !== next.id) && next.status !== 'done'
   async function go() {

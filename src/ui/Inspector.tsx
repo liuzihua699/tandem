@@ -58,6 +58,8 @@ import {
 } from './ui'
 import type { Tab } from './ui'
 import { Activity, Context } from './Trace'
+import { ReleaseList, ResolutionCard } from './Resolution'
+import { isExecution, revisionText } from '../shared/resolution'
 import { Output } from './Output'
 import { TaskDetail } from './TaskDetail'
 import { MergePanel } from './MergePanel'
@@ -297,6 +299,7 @@ function Talk({ m }: { m: Message }) {
     )
   const human = m.role === 'human',
     agent = m.agent || executor(flow, s)
+  const r = !human && m.runId ? s.revisions.find(row => row.runId === m.runId) : undefined
   return (
     <article className={cn('talk', human ? 'mine' : 'theirs')}>
       <div className="who">
@@ -312,7 +315,7 @@ function Talk({ m }: { m: Message }) {
               <History />
             </IconButton>
           )}
-          <CopyButton text={m.text} />
+          <CopyButton text={r?.report ? revisionText(r) : m.text} />
         </div>
       </div>
       <div className="bubble">
@@ -542,7 +545,15 @@ export function Chat() {
             <ChevronRight size={14} />
           </Button>
         )}
-        {s.status === 'waiting' && needsVerdict(s) && (
+        {s.status === 'done' && <ReleaseList steps={[s]} />}
+        <ResolutionCard
+          step={s}
+          fill={value => {
+            if (value) setText(text.trim() ? text + '\n' + value : value)
+            area.current?.focus()
+          }}
+        />
+        {s.status === 'waiting' && needsVerdict(s) && !isExecution(s) && (
           <Button className="soft fill" onClick={() => changeTab('output')}>
             核查结果或退回修改
             <ChevronRight size={14} />

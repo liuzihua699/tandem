@@ -165,7 +165,7 @@ async function handle(req: Request): Promise<unknown> {
     case 'change':
       return engine.change(req.flow, req.data)
     case 'run':
-      return engine.run(req.flow, req.id, req.text)
+      return engine.run(req.flow, req.id, req.text, req.consultRevision)
     case 'mergePreview':
       return engine.mergePreview(req.flow, req.id)
     case 'merge':

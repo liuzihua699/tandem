@@ -16,16 +16,7 @@ import {
 import { DocumentsBar, ReviewBundle } from './Documents'
 import { confirmsDocuments, documentNodes } from '../shared/workflow'
 import { names } from '../shared/types'
-import {
-  checklist,
-  latest,
-  blockers,
-  linkedSpec,
-  output,
-  displayText,
-  needsVerdict,
-  verdict,
-} from '../shared/workflow'
+import { checklist, latest, blockers, linkedSpec, output, needsVerdict } from '../shared/workflow'
 import { parsePlan, proposal, taskIssue, strategyName, waves } from '../shared/tickets'
 import {
   Button,
@@ -41,6 +32,8 @@ import {
 } from './ui'
 import { Complete, useDraft } from './Inspector'
 
+import { ReleaseList, ResolutionCard } from './Resolution'
+import { revisionText, isExecution, waitingLabel } from '../shared/resolution'
 export function Output() {
   const { flow: w, selected: s, open, act, changeTab, advance, exportDoc, exec, toast } = useStudio()
   const r = latest(s),
@@ -95,7 +88,7 @@ export function Output() {
         {s.stale && (
           <div className="warning-block">上游已有变化，之前的产出仅作留档。请重新执行当前节点。</div>
         )}
-        {s.proofIssue && <div className="warning-block">{s.proofIssue}</div>}
+        {s.proofIssue && !isExecution(s) && <div className="warning-block">{s.proofIssue}</div>}
         {s.feedback && (
           <div className="warning-block">
             <b>修改意见</b>
@@ -175,6 +168,7 @@ export function Output() {
                 <Dependency key={id} id={id} />
               ))}
             </div>
+            <ReleaseList />
             {outstanding.length > 0 && (
               <div className="warning-block">
                 以下节点还需要处理，完成后才能签收。
@@ -218,7 +212,7 @@ export function Output() {
                     .reverse()}
                 </Select>
                 <span className="grow" />
-                <CopyButton text={displayText(chosen.content)} />
+                <CopyButton text={revisionText(chosen)} />
                 {done && !old && !s.stale && (
                   <IconButton
                     title="交付产物到其他阶段或需求"
@@ -246,26 +240,21 @@ export function Output() {
               </div>
             ) : chosen ? (
               <div className="artifact">
-                {needsVerdict(s) && !old && (
-                  <div
-                    className={cn(
-                      'verdict',
-                      !s.proofIssue && verdict(chosen.content) === 'PASS' ? 'green' : 'orange',
-                    )}
-                  >
-                    {s.proofIssue
-                      ? '需补充执行证据'
-                      : verdict(chosen.content) === 'PASS'
-                        ? '执行器报告通过'
-                        : verdict(chosen.content) === 'CHANGES'
-                          ? '需要修改'
-                          : '待补充验证证据'}
-                  </div>
-                )}
+                {needsVerdict(s) &&
+                  !old &&
+                  !s.stale &&
+                  (s.status === 'waiting' && isExecution(s) ? (
+                    <ResolutionCard step={s} />
+                  ) : (
+                    <div className={cn('verdict', done ? 'green' : 'orange')}>
+                      {done ? '执行器报告通过' : s.status === 'waiting' ? waitingLabel(s) : '上次执行结果'}
+                    </div>
+                  ))}
+                {!old && done && <ReleaseList steps={s.kind === 'accept' ? undefined : [s]} />}
                 {s.kind === 'plan' && !done && !old && chosen.by !== 'human' ? (
                   <PlanPreview raw={chosen.content} />
                 ) : (
-                  <Markdown text={chosen.content} />
+                  <Markdown text={old && chosen.report ? revisionText(chosen) : chosen.content} />
                 )}
                 {s.kind === 'sign' && signed && done && <Dependency id={signed.id} />}
               </div>

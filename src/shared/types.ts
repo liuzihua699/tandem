@@ -222,7 +222,14 @@ export type Probe = {
   dshPermissionFlags?: boolean
 }
 const repositories = z.array(path.min(1)).max(15).optional()
-export const inputSchema = z.object({ name: label, goal: text, root: path.min(1), repositories })
+export const inputSchema = z.object({
+  name: label,
+  goal: text,
+  root: path.min(1),
+  repositories,
+  autoResolve: z.boolean().optional(),
+  autoConsult: z.boolean().optional(),
+})
 // Only the 1.x reader and old test fixtures may still supply the former flow-level default.
 export type ProjectInput = z.infer<typeof inputSchema> & { agent?: Agent }
 export const documentSchema = z.strictObject({
@@ -339,7 +346,15 @@ export type Message = {
   agent?: Runner
   runId?: string
 }
-export type Revision = { id: string; content: string; at: number; by: Runner | 'human'; runId?: string }
+export type Revision = {
+  verified?: Record<number, { note: string; at: number }>
+  report?: import('./resolution.ts').Resolution
+  id: string
+  content: string
+  at: number
+  by: Runner | 'human'
+  runId?: string
+}
 export type Step = {
   sandbox?: string
   extraRoot?: string
@@ -410,6 +425,7 @@ export type DeliveryPreview = {
   updated: number
 }
 export type Exchange = {
+  followUpOf?: string
   revision?: boolean
   id: string
   from: string
@@ -462,6 +478,7 @@ export type Workflow = ProjectInput & {
   writeAllowed: boolean
 }
 export type Summary = {
+  attentionLabel?: string
   archivedAt?: number
   chat?: boolean
   stage?: string
@@ -492,6 +509,17 @@ export const actionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('approve'), id, text: text.optional(), documents: documents.optional() }),
   z.object({ type: z.literal('documents'), documents }),
   z.object({ type: z.literal('save'), id, text }),
+  z.object({
+    type: z.literal('releaseCheck'),
+    key: id,
+    note: z
+      .string()
+      .trim()
+      .min(1)
+      .max(400)
+      .regex(/^[^\r\n\0]+$/)
+      .nullable(),
+  }),
   z.object({ type: z.literal('check'), key: z.string().max(2000), value: z.boolean() }),
   z.object({
     type: z.literal('plan'),
@@ -505,7 +533,14 @@ export const actionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('refreshSpace'), id }),
   z.object({ type: z.literal('reopen'), id, text: text.optional() }),
   z.object({ type: z.literal('feedback'), id, target: id, text: text.min(1) }),
-  z.object({ type: z.literal('project'), name: label, goal: text, repositories }),
+  z.object({
+    type: z.literal('project'),
+    name: label,
+    goal: text,
+    repositories,
+    autoResolve: z.boolean().optional(),
+    autoConsult: z.boolean().optional(),
+  }),
   z.object({ type: z.literal('material'), ...materialFields, phase: phaseSchema.optional() }),
   z.object({ type: z.literal('materials'), items: materialsSchema.min(1), phase: phaseSchema.optional() }),
   z.strictObject({ type: z.literal('attachDocument'), id, url: webUrl, content: text.min(1) }),
@@ -567,6 +602,7 @@ export type Trace = {
   files?: ChangedFile[]
 }
 export type RunInfo = {
+  followUpOf?: string
   sandbox?: string
   bot?: Pick<Bot, 'id' | 'name' | 'role' | 'profile'>
   id: string
@@ -659,7 +695,7 @@ export const requestSchema = z.discriminatedUnion('cmd', [
   z.object({ cmd: z.literal('restore'), flow: id }),
   z.object({ cmd: z.literal('delete'), flow: id }),
   z.object({ cmd: z.literal('change'), flow: id, data: actionSchema }),
-  z.object({ cmd: z.literal('run'), flow: id, id, text }),
+  z.object({ cmd: z.literal('run'), flow: id, id, text, consultRevision: id.optional() }),
   z.object({
     cmd: z.literal('consult'),
     flow: id,

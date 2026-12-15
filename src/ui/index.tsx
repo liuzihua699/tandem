@@ -28,6 +28,7 @@ import './archive.css'
 import './usage.css'
 import './mcp.css'
 import './tasks.css'
+import './resolution.css'
 import { taskGraph } from '../shared/task-graph'
 
 // Shared UI context for an empty workspace. The main process never stores or runs this view.
@@ -226,7 +227,7 @@ function App() {
     if (w.id === current.current) setSnap(s => (s ? { ...s, flow: w } : s))
     return w
   }
-  async function exec(id: string, text: string) {
+  async function exec(id: string, text: string, consultRevision?: string) {
     const s = node(flow, id)
     if (!flow.demo && isWrite(s) && !flow.writeAllowed) {
       if (
@@ -241,7 +242,7 @@ function App() {
         return ''
       await act({ type: 'write', allow: true })
     }
-    const run = await api<string>({ cmd: 'run', flow: flow.id, id, text })
+    const run = await api<string>({ cmd: 'run', flow: flow.id, id, text, consultRevision })
     setRun(undefined)
     setTab('chat')
     await sync()

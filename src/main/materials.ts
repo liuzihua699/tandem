@@ -2,6 +2,7 @@ import { unzipSync, zipSync, strToU8 } from 'fflate'
 import { extname } from 'node:path'
 import { readFile, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
+import { revisionText } from '../shared/resolution.ts'
 import { report } from '../shared/report.ts'
 import { displayText, ownsRun, stagesOf, documentNodes, output, latest } from '../shared/workflow.ts'
 import { names } from '../shared/types.ts'
@@ -104,7 +105,7 @@ export function documentBundle(w: Workflow) {
   return zipSync(files)
 }
 export function exportFile(w: Workflow, db: Store, target?: Step, history = false) {
-  if (target && !history) return displayText(target.revisions.at(-1)?.content || '')
+  if (target && !history) return latest(target) ? revisionText(latest(target)!) : ''
   const blocks = ['# ' + w.name + (w.demo ? '（本地演练）' : ''), w.goal]
   const runs = db.runs(w.id)
   if (!target) blocks.push(...report(w, runs))
@@ -151,7 +152,8 @@ export function exportFile(w: Workflow, db: Store, target?: Step, history = fals
             '**\n\n' +
             m.text,
         )
-      for (const [i, r] of s.revisions.entries()) blocks.push('### 产出 v' + (i + 1) + '\n\n' + r.content)
+      for (const [i, r] of s.revisions.entries())
+        blocks.push('### 产出 v' + (i + 1) + '\n\n' + (r.report ? revisionText(r) : r.content))
     } else {
       if (s.stale) blocks.push('旧版产出，待重新执行。')
       blocks.push(displayText(s.revisions.at(-1)?.content || '尚未产出'))

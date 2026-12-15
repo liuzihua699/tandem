@@ -16,7 +16,19 @@ import type {
   Settings,
   DocumentSpec,
 } from './types.ts'
+import {
+  displayText,
+  isExecution,
+  pendingReason,
+  needsChoice,
+  readResolution,
+  releaseChecks,
+  verdict,
+  waitingLabel,
+} from './resolution.ts'
+export { displayText, verdict } from './resolution.ts'
 import { phases, defaults } from './types.ts'
+import { cautious } from './catalog.ts'
 import { botOf, assignment, bindNode } from './bots.ts'
 import { fourSteps, parseTemplate, collapseTasks, uniqueKinds } from './templates.ts'
 import { validatePlan, formatPlan, pipeline, development, validateCoverage } from './tickets.ts'
@@ -74,6 +86,8 @@ export function createFlow(
     taskPhase: graph.taskPhase,
     origin: graph.name,
     ...data,
+    autoResolve: data.autoResolve ?? true,
+    autoConsult: !!data.autoConsult && data.autoResolve !== false,
     id: uid(),
     demo: false,
     auto: false,
@@ -107,6 +121,32 @@ export function upstream(w: Workflow, s: Step, visible = false) {
   for (const id of ids) for (const d of deps(byId.get(id))) ids.add(d)
   return w.steps.filter(n => ids.has(n.id))
 }
+// A question may be sent only to a completed, connected Bot. A dependency
+// marked order-only carries neither its output nor a consultation capability.
+export function consultationPeers(w: Workflow, s: Step) {
+  if (w.chat || w.demo || !w.autoResolve || !w.autoConsult || !isExecution(s) || s.kind === 'review')
+    return []
+  return upstream(w, s, true).filter(
+    n =>
+      n.status === 'done' &&
+      !n.stale &&
+      !n.space &&
+      !n.merge &&
+      (n.kind === 'repository' ||
+        (s.deps.includes(n.id) &&
+          s.inputs?.[n.id] !== 'order' &&
+          ['build', 'test', 'review', 'verify', 'document', 'spec'].includes(n.kind))) &&
+      !cautious(executor(w, n)),
+  )
+}
+export function consultationRequest(w: Workflow, s: Step) {
+  const reason = pendingReason(s)
+  const revision = latest(s)
+  if (reason?.kind !== 'upstream' || !reason.source || !revision?.runId || blockers(w, s).length) return
+  if (w.exchanges?.some(q => q.followUpOf === revision.runId)) return
+  const peer = consultationPeers(w, s).find(n => n.id === reason.source)
+  if (peer) return { to: peer.id, question: reason.summary, revision: revision.id, run: revision.runId }
+}
 export function linkedSpec(w: Workflow, s: Step, visible = false) {
   return upstream(w, s, visible).find(n => n.kind === 'spec')
 }
@@ -120,7 +160,9 @@ export function workState(w: Workflow) {
   const active = w.steps.filter(s => s.status !== 'done' && !blockers(w, s).length)
   const running = active.find(s => s.status === 'running')
   const failure = active.find(s => s.status === 'error' || s.status === 'cancelled')
-  const waiting = active.find(s => s.status === 'waiting' || (s.status === 'idle' && (s.merge || s.feedback)))
+  const waiting =
+    active.find(needsChoice) ??
+    active.find(s => s.status === 'waiting' || (s.status === 'idle' && (s.merge || s.feedback)))
   const manual = active.find(s => isManual(s) || s.kind === 'challenge')
   const current = failure || waiting || running || active[0] || w.steps.at(-1)
   const consulting = w.exchanges?.some(q => q.status === 'running')
@@ -142,6 +184,7 @@ export const summary = (w: Workflow): Summary => {
   const rows = visibleSteps(w)
   return {
     state,
+    attentionLabel: current?.status === 'waiting' && isExecution(current) ? waitingLabel(current) : undefined,
     archivedAt: w.archivedAt,
     chat: !!w.chat,
     stage: current ? stagesOf(w)[current.phase] : undefined,
@@ -158,7 +201,7 @@ export const summary = (w: Workflow): Summary => {
     done: rows.filter(n => n.status === 'done').length,
     running:
       w.steps.filter(n => n.status === 'running').length +
-      (w.exchanges?.filter(q => q.status === 'running').length ?? 0),
+      (w.exchanges?.filter(q => !q.followUpOf && q.status === 'running').length ?? 0),
     stages: stagesOf(w),
   }
 }
@@ -241,7 +284,7 @@ export function record(s: Step, content: string, by: Runner | 'human', runId?: s
   s.updated = now()
   s.revisions.push({ id: uid(), at: s.updated, content, by, runId })
 }
-export function begin(w: Workflow, id: string, user: string, runId: string) {
+export function begin(w: Workflow, id: string, user: string, runId: string, automatic = false) {
   const s = node(w, id)
   requireReady(w, s)
   if (!user.trim()) throw Error(s.kind === 'challenge' ? '请输入你要反问的场景' : '请填写内容')
@@ -252,7 +295,7 @@ export function begin(w: Workflow, id: string, user: string, runId: string) {
   s.proofIssue = undefined
   s.status = 'running'
   s.lastError = undefined
-  s.messages.push({ id: uid(), at: now(), role: 'human', text: user, runId })
+  s.messages.push({ id: uid(), at: now(), role: automatic ? 'notice' : 'human', text: user, runId })
   w.updated = s.updated = now()
 }
 function checkSignature(w: Workflow, s: Step) {
@@ -271,12 +314,7 @@ function checkSignature(w: Workflow, s: Step) {
   )
     throw Error('需重新确认整组需求文档')
 }
-export const needsVerdict = (s: Step) =>
-  ['test', 'build', 'review', 'verify'].includes(s.kind) || (s.kind === 'custom' && s.mode === 'check')
-export function verdict(text: string) {
-  return text.trim().match(/\[TANDEM:(PASS|CHANGES|BLOCKED)\]\s*$/)?.[1]
-}
-export const displayText = (text: string) => text.replace(/\s*\[TANDEM:(PASS|CHANGES|BLOCKED)\]\s*$/, '')
+export const needsVerdict = (s: Step) => isExecution(s) || (s.kind === 'custom' && s.mode === 'check')
 export const proofRequired = (w: Workflow, s: Step) =>
   !!w.requireToolTrace &&
   !w.demo &&
@@ -295,9 +333,14 @@ export function settle(w: Workflow, id: string, runId: string, r: Result, eviden
     return
   }
   const agent = executor(w, s)
-  s.messages.push({ id: uid(), at: now(), role: 'ai', text: r.text, agent, runId })
-  if (!isManual(s)) record(s, r.text, agent, runId)
-  const decision = verdict(r.text)
+  const parsed = isExecution(s) ? readResolution(r.text) : undefined
+  const content = parsed?.content ?? r.text
+  s.messages.push({ id: uid(), at: now(), role: 'ai', text: content, agent, runId })
+  if (!isManual(s)) {
+    record(s, content, agent, runId)
+    if (parsed?.report) latest(s)!.report = parsed.report
+  }
+  const decision = verdict(content)
   if (
     ['read', 'repository', 'document', 'spec'].includes(s.kind) &&
     (decision === 'BLOCKED' || decision === 'CHANGES' || !displayText(r.text).trim())
@@ -312,8 +355,11 @@ export function settle(w: Workflow, id: string, runId: string, r: Result, eviden
     w.auto = false
     return
   }
-  if (needsVerdict(s) && (decision === 'PASS' || decision === 'CHANGES')) {
-    if (!displayText(r.text).trim()) s.proofIssue = '只有结论，缺少证据或修改意见。请补充依据并重新执行。'
+  if (parsed?.error) {
+    s.proofIssue = parsed.error
+    notice(s, parsed.error)
+  } else if (needsVerdict(s) && (decision === 'PASS' || decision === 'CHANGES')) {
+    if (!displayText(content).trim()) s.proofIssue = '只有结论，缺少证据或修改意见。请补充依据并重新执行。'
     else if (proofRequired(w, s) && !evidence?.results)
       s.proofIssue = '本次未收到 CLI 的工具结果，流程已暂停。请核对动向并重新执行。'
     if (s.proofIssue) notice(s, s.proofIssue)
@@ -328,7 +374,8 @@ export function settle(w: Workflow, id: string, runId: string, r: Result, eviden
       : 'waiting'
   if (s.status === 'done') s.feedback = undefined
   if (needsVerdict(s) && !pass) {
-    const reason = displayText(r.text).trim()
+    const reason = displayText(content).trim()
+    const report = pendingReason(s)
     const limit = w.reworkLimit ?? 0
     if (
       !s.proofIssue &&
@@ -337,7 +384,8 @@ export function settle(w: Workflow, id: string, runId: string, r: Result, eviden
       s.space &&
       s.kind === 'review' &&
       s.ticket &&
-      verdict(r.text) === 'CHANGES' &&
+      decision === 'CHANGES' &&
+      (!report || report.kind === 'technical') &&
       reason &&
       reason.length <= 150000 &&
       (s.reworks ?? 0) < limit &&
@@ -375,7 +423,9 @@ export function settle(w: Workflow, id: string, runId: string, r: Result, eviden
         return
       }
     }
-    w.auto = false
+    // Only independent, already authorized branches may continue. This node and
+    // its descendants remain blocked until a fresh, evidenced pass.
+    if (!w.autoResolve || (report?.kind !== 'technical' && report?.kind !== 'upstream')) w.auto = false
   }
 }
 export const specItems = (s?: Step) =>
@@ -690,6 +740,19 @@ export function change(w: Workflow, op: Action, settings: Settings = defaults) {
       w.stages = next
       break
     }
+    case 'releaseCheck': {
+      const item = releaseChecks(w).find(c => c.key === op.key)
+      if (!item) throw Error('节点版本已改变，请刷新上线前核验清单')
+      const { revision, index } = item
+      if (op.note === null) {
+        if (revision.verified) delete revision.verified[index]
+      } else {
+        const note = op.note.trim()
+        if (!note || note.length > 400 || /[\r\n\0]/.test(note)) throw Error('请简要记录核验结果')
+        ;(revision.verified ??= {})[index] = { note, at: now() }
+      }
+      break
+    }
     case 'check': {
       requireReady(w, node(w, 'accept'))
       if (!checklist(w).some(c => c.key === op.key)) throw Error('验收条款已改变')
@@ -704,6 +767,9 @@ export function change(w: Workflow, op: Action, settings: Settings = defaults) {
       if (w.steps.some(s => s.status === 'running')) throw Error('请等待执行完成再修改流程配置')
       if (w.goal !== op.goal) resetSteps(w, inputDependents(w, true), '目标已调整')
       if (op.repositories) syncRepositories(w, op.repositories, settings)
+      if (op.autoResolve !== undefined) w.autoResolve = op.autoResolve
+      if (op.autoConsult !== undefined) w.autoConsult = op.autoConsult
+      if (!w.autoResolve) w.autoConsult = false
       Object.assign(w, { name: op.name, goal: op.goal })
       break
     case 'documents':

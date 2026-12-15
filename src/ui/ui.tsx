@@ -1,4 +1,5 @@
 import { workLabel } from '../shared/task-graph'
+import { waitingLabel } from '../shared/resolution'
 import { createContext, useContext, useEffect, useState, useRef } from 'react'
 import type { ReactNode, ButtonHTMLAttributes } from 'react'
 import {
@@ -132,7 +133,7 @@ export function state(w: Workflow, s: Step) {
   if (s.status === 'waiting') {
     if (s.kind === 'ask' && s.messages.slice(s.startIndex).filter(m => m.role === 'ai').length === 1)
       return { label: '等待回答', color: 'orange', icon: MessageCircle }
-    if (needsVerdict(s)) return { label: '需复核', color: 'orange', icon: AlertCircle }
+    if (needsVerdict(s)) return { label: waitingLabel(s), color: 'orange', icon: AlertCircle }
     return waiting
   }
   return { label: '就绪', color: 'blue', icon: CircleDashed }
@@ -199,7 +200,7 @@ export type State = Snapshot & {
   sync: (id?: string, pick?: boolean) => Promise<void>
   act: (op: Action) => Promise<Workflow>
   advance: (w: Workflow, from: string, to?: string) => void
-  exec: (id: string, text: string) => Promise<string>
+  exec: (id: string, text: string, consultRevision?: string) => Promise<string>
   exportDoc: (id?: string, history?: boolean) => Promise<void>
 }
 export const Studio = createContext<State>(null!)

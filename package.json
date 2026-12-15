@@ -1,7 +1,7 @@
 {
   "name": "tandem-studio",
   "productName": "Tandem",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "同频 · 基于 Matt Pocock 方法论的多需求、多 Bot 桌面开发工作台",
   "private": true,
   "type": "module",
@@ -15,6 +15,7 @@
     "package": "npm run build && node tools/package.mjs",
     "e2e:mcp": "node tools/e2e-mcp.mjs",
     "e2e:usage": "node tools/e2e-usage.mjs",
+    "e2e:resolution": "node tools/e2e-resolution.mjs",
     "e2e:deliveries": "node tools/e2e-deliveries.mjs",
     "e2e:view": "node tools/e2e-view.mjs",
     "e2e:archive": "node tools/e2e-archive.mjs",

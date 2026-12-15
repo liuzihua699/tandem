@@ -129,8 +129,8 @@ export function Activity({ runs, active }: Props) {
           <span>{active.end ? duration(active.start, active.end) : '运行中'}</span>
         </div>
         <div className="hint">
-          {when(active.start)} {active.bot ? ' · ' + active.bot.name : ''}{' '}
-          {active.model ? ' · ' + active.model : ''}
+          {when(active.start)} {active.followUpOf ? ' · 自动排查' : ''}{' '}
+          {active.bot ? ' · ' + active.bot.name : ''} {active.model ? ' · ' + active.model : ''}
         </div>
         {run && run.events.some(e => e.kind === 'git' && e.files?.length) && <Files run={run} />}
         {active.command && (

@@ -1,3 +1,4 @@
+import { ResolutionPolicy } from './Resolution'
 import { useState } from 'react'
 import { unpin } from './pins'
 import {
@@ -40,6 +41,8 @@ export function NewFlow({ template }: { template?: string }) {
     name: '',
     goal: '',
     repositories: [] as string[],
+    autoResolve: true,
+    autoConsult: false,
     root: '',
   })
   const [editing, pending] = useState(false)
@@ -149,6 +152,7 @@ export function NewFlow({ template }: { template?: string }) {
           </div>
           <Upload files={files} set={update} pending={pending} />
         </div>
+        <ResolutionPolicy value={data} onChange={v => set({ ...data, ...v })} />
         <div className="probe-result gray">
           <ShieldCheck size={16} />
           <div className="grow">创建后可在节点分配 Bot。运行时才会调用模型，开发写入需单独授权。</div>
@@ -216,6 +220,8 @@ export function Project() {
     name: w.name,
     goal: w.goal,
     repositories: w.repositories ?? ([] as string[]),
+    autoResolve: !!w.autoResolve,
+    autoConsult: !!w.autoConsult,
   })
   const close = () => open(null)
   async function save() {
@@ -315,6 +321,7 @@ export function Project() {
           </div>
         </div>
         <ExtraRoots paths={data.repositories} update={repositories => set({ ...data, repositories })} />
+        <ResolutionPolicy value={data} onChange={v => set({ ...data, ...v })} />
         <div className="row">
           <ShieldCheck size={16} />
           <span className="grow">

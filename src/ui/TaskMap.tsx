@@ -31,6 +31,7 @@ import { blockers, ready, specItems, taskPhaseOf, needsVerdict } from '../shared
 import { assignedTo, activePlan } from '../shared/report'
 import { bundleCandidates, partTitle, projectGraph, taskGraph, workTitle } from '../shared/task-graph'
 import type { WorkItem } from '../shared/task-graph'
+import { needsChoice } from '../shared/resolution'
 import { useStudio, cn, Button, IconButton, Owner, StateTag, Select, state } from './ui'
 import { elk } from './layout'
 
@@ -325,7 +326,8 @@ export function TaskStrip({ map, toggle }: { map: boolean; toggle: (v: boolean) 
     n => ['error', 'cancelled'].includes(n.status) || (n.status === 'waiting' && needsVerdict(n)),
   )
   const waiting = ready(w).filter(n => n.merge)
-  const pending = gaps[0] ?? waiting[0]
+  const decisions = gaps.filter(needsChoice)
+  const pending = decisions[0] ?? gaps[0] ?? waiting[0]
   const source = w.steps.find(n => n.kind === 'spec')
   const spec = specItems(source)
   const links = new Set(assignedTo(w, source).flatMap(t => t.covers ?? []))
@@ -387,7 +389,13 @@ export function TaskStrip({ map, toggle }: { map: boolean; toggle: (v: boolean) 
       {pending ? (
         <button className={cn('flag-task', gaps.length && 'problem')} onClick={() => focus(pending.id)}>
           <CircleAlert size={14} />
-          {gaps.length ? gaps.length + ' 项待复核' : waiting.length + ' 项待合入'}
+          {gaps.length === 1
+            ? state(w, pending).label
+            : decisions.length
+              ? decisions.length + ' 项等你处理'
+              : gaps.length
+                ? gaps.length + ' 项未通过'
+                : waiting.length + ' 项待合入'}
           <ChevronRight size={13} />
         </button>
       ) : (

@@ -1,13 +1,5 @@
-import {
-  change,
-  displayText,
-  inputDependents,
-  latest,
-  node,
-  receives,
-  stagesOf,
-  summary,
-} from './workflow.ts'
+import { revisionText } from './resolution.ts'
+import { change, inputDependents, latest, node, receives, stagesOf, summary } from './workflow.ts'
 import type { Delivery, DeliveryRequest, DeliveryPreview, Workflow } from './types.ts'
 
 export function deliver(
@@ -32,7 +24,7 @@ export function deliver(
     m => m.phase === phase && m.from?.flow === source.id && m.from.step === id,
   )
   if (previous?.from?.revision === result.id) throw Error('这个版本已经交付给该阶段')
-  const content = displayText(result.content)
+  const content = revisionText(result, 'handoff')
   if (!content.trim() || content.length > 150000) throw Error('产出需为 1 到 15 万字符的正文')
   const info = {
     stage: stagesOf(dest)[phase],

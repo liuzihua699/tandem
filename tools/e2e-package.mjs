@@ -7,6 +7,7 @@ for (const script of [
   'e2e-mcp',
   'e2e-view',
   'e2e-deliveries',
+  'e2e-resolution',
   'e2e-usage',
   'e2e-archive',
   'e2e-pickers',

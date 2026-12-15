@@ -1,3 +1,4 @@
+import { ResolutionCard, ReleaseList } from './Resolution'
 import { useState } from 'react'
 import {
   ArrowRight,
@@ -53,6 +54,8 @@ export function TaskDetail({ task }: { task: WorkItem }) {
           </h3>
           <p>{t.brief}</p>
         </div>
+        <ResolutionCard step={s} />
+        <ReleaseList steps={members} />
         <div className="task-now">
           <div className="row">
             <b className="grow">
@@ -90,7 +93,6 @@ export function TaskDetail({ task }: { task: WorkItem }) {
               <ChevronRight size={14} />
             </button>
           )}
-          {s.proofIssue && <p className="task-warning">{s.proofIssue}</p>}
           {(s.lastError || run?.error) && !running && !done && !s.stale && (
             <p className="task-warning">{s.lastError || run?.error}</p>
           )}
@@ -196,7 +198,7 @@ export function TaskDetail({ task }: { task: WorkItem }) {
           </Button>
         ) : review ? (
           <Button className={done ? 'soft' : 'primary'} onClick={() => changeTab('output')}>
-            {done ? '查看产出' : s.merge ? '核对合入' : '复核产出'}
+            {done ? '查看产出' : s.merge ? '核对合入' : '查看依据'}
             <ArrowRight size={14} />
           </Button>
         ) : (
