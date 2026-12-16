@@ -1,0 +1,108 @@
+name: Tandem desktop
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Serialize version calculation and publication. A pending merge must not displace another.
+concurrency:
+  group: tandem-${{ github.event_name == 'pull_request' && format('preview-{0}', github.event.number) || 'release' }}
+  queue: max
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  plan:
+    if: github.repository == 'liuzihua699/tandem' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      number: ${{ steps.plan.outputs.number }}
+      level: ${{ steps.plan.outputs.level }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.13.1
+          package-manager-cache: false
+      - id: plan
+        run: node tools/release-plan.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  windows:
+    needs: plan
+    if: needs.plan.outputs.version != ''
+    name: Windows x64 · v${{ needs.plan.outputs.version }} · ${{ needs.plan.outputs.level }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.13.1
+          package-manager-cache: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.0'
+          cache: false
+      - run: npm ci --no-audit --no-fund
+      - name: Stamp this build without changing the branch
+        run: npm version "$env:VERSION" --allow-same-version --ignore-scripts --no-git-tag-version
+      - run: npm test
+      - run: npm run test:updater
+      - run: npm run package
+      - run: npm run e2e:updater
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tandem-${{ env.VERSION }}
+          path: |
+            release/*.zip
+            release/*.zip.sha256
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+
+  publish:
+    needs: [plan, windows]
+    if: github.repository == 'liuzihua699/tandem' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: tandem-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.13.1
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tandem-${{ needs.plan.outputs.version }}
+          path: assets
+      - name: Verify, sign, stage, verify GitHub assets and publish
+        run: node tools/publish.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TANDEM_RELEASE_SIGNING_KEY: ${{ secrets.TANDEM_RELEASE_SIGNING_KEY }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          PR_NUMBER: ${{ needs.plan.outputs.number }}

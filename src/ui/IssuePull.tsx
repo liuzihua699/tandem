@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { ArrowRight, FileCode2, GitBranch, GitPullRequest, RefreshCw } from 'lucide-react'
 import { type Issue, type IssueLink, type PullPreview, checkPullText, repository } from '../shared/issues'
+import { releaseLevels, releaseMarker } from '../shared/version'
 import { reviewFiles } from '../shared/issue-diff'
 import { Button, Modal, Select, useStudio } from './ui'
 import { Alert, Busy, DraftFields, issue, issueError, useDesk, useSession, useTask } from './IssueUI'
@@ -61,6 +62,12 @@ function Changes({ preview }: { preview: PullPreview }) {
   )
 }
 
+const releaseText = {
+  patch: '小改动 · 修复问题或优化现有功能',
+  minor: '新能力 · 新增独立功能，兼容已有数据',
+  major: '不兼容变更 · 需要迁移或改变已有用法',
+}
+
 export function IssuePull({
   item,
   link,
@@ -82,6 +89,8 @@ export function IssuePull({
     pull ? '' : item.title.slice(0, 180),
   )
   const [body, setBody] = useSession('pr.body.' + item.number)
+  const [selection, setLevel] = useSession('pr.level.' + item.number, 'patch')
+  const level = releaseLevels.find(l => l === selection) ?? 'patch'
   const [warning, warn] = useState('')
   const n = item.number
   const viewer = data.viewer
@@ -102,8 +111,9 @@ export function IssuePull({
   const incomplete = flow && (flow.done < flow.total || !flow.total)
   async function send() {
     if (disabled || !viewer) return
+    const payload = pull ? proposal : { title, body: releaseMarker(level) + body.trim() }
     try {
-      checkPullText(proposal)
+      checkPullText(payload)
     } catch (e) {
       warn(issueError(e))
       return
@@ -138,7 +148,9 @@ export function IssuePull({
                 preview.branch +
                 '，目标分支为 main。\n\n标题「' +
                 title +
-                '」\n\n请确认差异和说明中没有私密信息。合并后将关闭 #' +
+                '」\n\n合并后自动发布「' +
+                releaseText[level] +
+                '」。GitHub 的发布标签优先。\n\n请确认差异和说明中没有私密信息。合并后将关闭 #' +
                 n +
                 '。工作台不会自动合并。',
               ok: '确认推送并创建',
@@ -148,7 +160,15 @@ export function IssuePull({
       return
     await task.run(async () => {
       if (pull) await issue({ op: 'update', number: n, viewerId: viewer.id, title, digest: preview.digest })
-      else await issue({ op: 'submit', number: n, viewerId: viewer.id, proposal, digest: preview.digest })
+      else
+        await issue({
+          op: 'submit',
+          number: n,
+          viewerId: viewer.id,
+          proposal: payload,
+          digest: preview.digest,
+        })
+      setLevel('')
       setBody('')
       setTitle('')
       close()
@@ -223,16 +243,39 @@ export function IssuePull({
               </label>
             </div>
           ) : (
-            <DraftFields
-              value={proposal}
-              onChange={v => {
-                setTitle(v.title)
-                setBody(v.body)
-                warn('')
-              }}
-              pr
-              disabled={busy}
-            />
+            <>
+              <DraftFields
+                value={proposal}
+                onChange={v => {
+                  setTitle(v.title)
+                  setBody(v.body)
+                  warn('')
+                }}
+                pr
+                disabled={busy}
+              />
+              <div className="iw-fields">
+                <label>
+                  <span>合并后发布</span>
+                  <Select
+                    aria-label="合并后发布"
+                    disabled={busy}
+                    value={level}
+                    onChange={e => setLevel(e.target.value)}
+                  >
+                    {Object.entries(releaseText).map(([key, label]) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+                <span className="hint">
+                  {{ patch: '1.9.0 → 1.9.1', minor: '1.9.0 → 1.10.0', major: '1.9.0 → 2.0.0' }[level]}
+                  （示例）。GitHub 检查里会显示预计版本。
+                </span>
+              </div>
+            </>
           )}
           {pull ? (
             <p className="iw-note">

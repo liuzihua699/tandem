@@ -1,3 +1,5 @@
+import { portableUpdates, acknowledgeStartup } from './portable.ts'
+import { releaseURL } from '../shared/release.ts'
 import { GitHub, cliAPI } from './issue-github.ts'
 import { IssueProjects } from './issue-project.ts'
 import { IssueDesk } from './issues.ts'
@@ -63,6 +65,29 @@ let db: Store
 let engine: Engine
 let quitting = false
 let desk: IssueDesk
+let updates: ReturnType<typeof portableUpdates>
+let activeCalls = 0
+let mounted = false
+function updateBlocker() {
+  if (quitting || win.isDestroyed()) return '工作台正在关闭。'
+  if (engine.busy || engine.scheduling) return '有需求或对话正在运行，结束后再重启更新。'
+  if (desk.busy) return 'Issue 工作台正在处理任务，结束后再重启更新。'
+  if (installing()) return 'Agent 安装完成后再重启更新。'
+  if (activeCalls) return '工作台仍在处理操作，请稍后重启更新。'
+  return ''
+}
+function scheduleUpdates() {
+  const check = () => {
+    if (
+      !quitting &&
+      db.settings.automaticUpdates !== false &&
+      ['idle', 'current', 'error', 'available'].includes(updates.view.phase)
+    )
+      void updates.action('check')
+  }
+  if (updates.view.phase === 'idle') setTimeout(check, 12000).unref()
+  setInterval(check, 6 * 60 * 60 * 1000).unref()
+}
 function issueAction(a: IssueAction) {
   switch (a.op) {
     case 'view':
@@ -110,6 +135,13 @@ async function handle(req: Request): Promise<unknown> {
   )
     throw Error('隐藏测试不打开窗口')
   switch (req.cmd) {
+    case 'updates':
+      if (req.op === 'open') return shell.openExternal(releaseURL + '/latest')
+      if (req.op === 'state' && !mounted) {
+        mounted = true
+        acknowledgeStartup(data, hidden)
+      }
+      return updates.action(req.op)
     case 'issues':
       return issueAction(req.action)
     case 'discoverMcp':
@@ -383,6 +415,10 @@ function create() {
   win.webContents.on('will-attach-webview', e => e.preventDefault())
   win.on('close', e => {
     if (hidden) return
+    if (updates?.preparing) {
+      e.preventDefault()
+      return
+    }
     if (installing()) {
       e.preventDefault()
       dialog.showMessageBoxSync(win, { type: 'info', message: 'Agent 正在安装，请在结束后关闭。' })
@@ -492,6 +528,10 @@ else {
         },
         new IssueProjects(join(data, 'issue-projects'), hidden ? join(data, 'test-upstream.git') : undefined),
       )
+      updates = portableUpdates(data, updateBlocker, state => {
+        if (win && !win.isDestroyed() && !win.webContents.isDestroyed())
+          win.webContents.send('tandem:notice', { kind: 'updates', state })
+      })
       ipcMain.handle('tandem:call', async (event, value) => {
         try {
           if (
@@ -505,21 +545,30 @@ else {
             throw Error(
               '请检查输入 · ' + parsed.error.issues[0].path.join('.') + ' ' + parsed.error.issues[0].message,
             )
-          return { ok: true, value: await handle(parsed.data) }
+          if (updates.switching) throw Error('即将重启更新，请稍后再操作。')
+          const tracked = parsed.data.cmd !== 'updates'
+          if (tracked) activeCalls++
+          try {
+            return { ok: true, value: await handle(parsed.data) }
+          } finally {
+            if (tracked) activeCalls--
+          }
         } catch (e) {
           return { ok: false, error: (e as Error).message }
         }
       })
       create()
+      if (!hidden && updates.view.supported) scheduleUpdates()
       if (!hidden) void Promise.all(agents.map(a => engine.inspect(a)))
     })
     .catch(e => {
-      if (hidden) console.error(e)
+      if (hidden || process.env.TANDEM_UPDATE_SESSION) console.error(e)
       else dialog.showErrorBox('Tandem 无法启动', String(e))
       app.quit()
     })
   app.on('window-all-closed', () => app.quit())
   app.on('will-quit', () => {
+    updates?.dispose()
     desk?.dispose()
     engine?.dispose()
     db?.close()

@@ -1,3 +1,4 @@
+import { UpdatePanel } from './Updates'
 import { useState, useEffect } from 'react'
 import {
   BookOpen,
@@ -317,6 +318,11 @@ export function SettingsPanel({
           ) : section === 'desktop' ? (
             <>
               <h2>通用</h2>
+              <UpdatePanel
+                automatic={value.automaticUpdates !== false}
+                change={automaticUpdates => set({ ...value, automaticUpdates })}
+                locked={!!busy || dirty}
+              />
               <div className="field-grid">
                 <label>
                   主题
@@ -408,9 +414,7 @@ export function SettingsPanel({
                 </button>
               </div>
               <hr />
-              <h3>
-                本机数据　<small>Tandem 1.7.0</small>
-              </h3>
+              <h3>本机数据</h3>
               <p className="hint">
                 工作台在本机保存资料、对话和运行输入，未额外加密。请求由所选 CLI
                 发给其模型服务。账户凭据在对应 CLI 中配置。

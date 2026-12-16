@@ -1,13 +1,15 @@
 {
   "name": "tandem-studio",
   "productName": "Tandem",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "description": "同频 · 基于 Matt Pocock 方法论的多需求、多 Bot 桌面开发工作台",
   "private": true,
   "type": "module",
   "main": "dist/main.cjs",
   "scripts": {
     "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "test:updater": "go -C tools/updater test ./...",
+    "e2e:updater": "node tools/e2e-updater.mjs",
     "check": "tsc --noEmit",
     "build": "npm run check && node tools/build.mjs && vite build",
     "start": "electron .",
