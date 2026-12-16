@@ -307,6 +307,7 @@ export function Usage({ flow }: { flow?: string }) {
     void load()
     let timer = 0
     const off = window.tandem.listen(n => {
+      if (n.kind === 'updates') return
       if (flow && n.flow && n.flow !== flow) return
       if (n.kind === 'trace' && n.event.kind !== 'usage') return
       if (!timer)

@@ -1,0 +1,138 @@
+.rail .nav-row.desktop-upgrade {
+  background: var(--accent-bg);
+  color: var(--accent-dark);
+  font-weight: 600;
+}
+.rail .nav-row.desktop-upgrade svg {
+  color: var(--accent);
+}
+.desktop-upgrade-arrow {
+  margin-left: auto;
+}
+.collapsed .desktop-upgrade-arrow {
+  display: none;
+}
+.desktop-update {
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 14px 16px 11px;
+  margin: 0 0 4px;
+  background: var(--surface);
+}
+.desktop-update.has-release {
+  background: linear-gradient(
+    110deg,
+    color-mix(in srgb, var(--accent-bg) 54%, var(--surface)),
+    var(--surface) 88%
+  );
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--divider));
+}
+.update-top,
+.update-bottom,
+.update-actions,
+.update-progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.update-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+.update-info {
+  flex: 1 1 185px;
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.update-info strong {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink);
+  font-size: 14px;
+}
+.update-info strong span {
+  font-size: 12px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  color: var(--secondary);
+}
+.update-bottom {
+  border-top: 1px solid var(--divider);
+  margin-top: 12px;
+  padding-top: 10px;
+  color: var(--secondary);
+}
+.desktop-update .update-bottom label.update-toggle,
+.desktop-update .update-bottom button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  margin: 0;
+  cursor: pointer;
+}
+.desktop-update .update-toggle input[type='checkbox'] {
+  appearance: none;
+  margin: 0;
+  width: 27px;
+  height: 16px;
+  border-radius: 20px;
+  background: var(--strong);
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.desktop-update .update-toggle input::after {
+  content: '';
+  width: 12px;
+  height: 12px;
+  background: #fff;
+  border-radius: 50%;
+  box-shadow: 0 1px 2px #0002;
+  transition: transform 0.15s ease;
+}
+.desktop-update .update-toggle input[type='checkbox']:checked {
+  background: var(--accent);
+}
+.desktop-update .update-toggle input:checked::after {
+  transform: translateX(11px);
+}
+.update-progress {
+  margin-top: 12px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-dark);
+}
+.update-progress progress {
+  flex: 1;
+  min-width: 40px;
+  height: 6px;
+  border: 0;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.update-progress progress::-webkit-progress-bar {
+  background: var(--border);
+}
+.update-progress progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 12px;
+}
+.update-problem {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--orange);
+  margin: 9px 0 0;
+}

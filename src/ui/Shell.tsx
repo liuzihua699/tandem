@@ -1,3 +1,4 @@
+import { SidebarUpdate } from './Updates'
 import { visibleSteps, taskGraph } from '../shared/task-graph'
 import { useState, useEffect } from 'react'
 import { usePins } from './pins'
@@ -287,6 +288,7 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
         </>
       )}
       <nav className="sidebar-bottom">
+        <SidebarUpdate />
         <button
           className={cn('nav-row', surface === 'issues' && 'selected')}
           aria-current={surface === 'issues' ? 'page' : undefined}

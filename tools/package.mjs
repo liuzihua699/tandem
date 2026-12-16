@@ -1,6 +1,7 @@
 import { createPackage, listPackage } from '@electron/asar'
 import * as ResEdit from 'resedit'
 import { unzipSync } from 'fflate'
+import { writeZip } from './zip.ts'
 import {
   readFileSync,
   writeFileSync,
@@ -8,6 +9,7 @@ import {
   existsSync,
   readdirSync,
   mkdirSync,
+  rmSync,
   mkdtempSync,
   statSync,
   lstatSync,
@@ -26,9 +28,12 @@ const source = resolve('node_modules/electron/dist')
 if (!existsSync(join(source, 'electron.exe'))) await import('electron')
 const dir = 'Tandem-' + meta.version + '-win32-x64'
 const release = resolve('release')
-const target = join(release, dir)
-const resources = join(target, 'resources')
 mkdirSync('.cache', { recursive: true })
+mkdirSync(release, { recursive: true })
+// Keep previous unpacked builds and local files out of the signed ZIP.
+const packed = mkdtempSync(resolve('.cache', 'portable-'))
+const target = join(packed, dir)
+const resources = join(target, 'resources')
 const stage = mkdtempSync(resolve('.cache', 'bundle-'))
 function copyTree(src, dest) {
   const info = lstatSync(src)
@@ -107,8 +112,22 @@ for (const key of [
 ]) {
   if (!files.includes(key)) throw Error('Missing ' + key)
 }
+const runGo = args => execFileSync('go', args, { windowsHide: true, encoding: 'utf8' })
+runGo([
+  'build',
+  '-C',
+  'tools/updater',
+  '-trimpath',
+  '-buildvcs=false',
+  '-ldflags=-H=windowsgui -s -w',
+  '-o',
+  join(resources, 'TandemUpdate.exe'),
+  '.',
+])
 const notices = [
   'Tandem ' + meta.version + ' · Third party notices',
+  'The Tandem updater includes the Go runtime and standard library.\n' +
+    readFileSync(join(runGo(['env', 'GOROOT']).trim(), 'LICENSE'), 'utf8'),
   'Electron is distributed under the license in LICENSE. Chromium licenses are in LICENSES.chromium.html.',
   'The unmodified ELK.js layout worker is distributed under EPL-2.0. Source: https://github.com/kieler/elkjs and https://github.com/eclipse-elk/elk',
   'The PDF extractor includes PDF.js (Apache-2.0). Source: https://github.com/mozilla/pdf.js',
@@ -138,17 +157,23 @@ writeFileSync(join(target, 'THIRD-PARTY-NOTICES.txt'), notices.join('\n\n' + '�
 if (existsSync('README.md')) copyFileSync('README.md', join(target, 'README.md'))
 if (existsSync('docs/快速开始.txt')) copyFileSync('docs/快速开始.txt', join(target, '快速开始.txt'))
 if (existsSync('docs')) copyTree('docs', join(target, 'docs'))
-console.log(exePath, statSync(exePath).size, 'bytes')
+const inventory = {}
+for (const path of readdirSync(target, { recursive: true })) {
+  const file = join(target, path)
+  if (lstatSync(file).isFile())
+    inventory[path.replaceAll('\\', '/')] = createHash('sha256').update(readFileSync(file)).digest('hex')
+}
+writeFileSync(
+  join(target, 'tandem-install.json'),
+  JSON.stringify({ product: 'Tandem', version: meta.version, files: inventory }),
+)
+copyTree(target, join(release, dir))
+console.log(join(release, dir, 'Tandem.exe'), statSync(exePath).size, 'bytes')
 console.log('Verified app.asar', files.length, 'entries')
 
 function createArchive(suffix, cwd, paths, required) {
   const archive = join(release, 'Tandem-' + meta.version + '-' + suffix + '.zip')
-  const tar = join(process.env.SystemRoot, 'System32', 'tar.exe')
-  // Windows bsdtar otherwise writes names in the system code page. ZIP readers on
-  // other machines need the UTF-8 flag and bytes, including for Chinese filenames.
-  execFileSync(tar, ['-a', '--options', 'zip:hdrcharset=UTF-8', '-cf', archive, '-C', cwd, ...paths], {
-    windowsHide: true,
-  })
+  writeZip(archive, cwd, paths)
   const bytes = readFileSync(archive)
   const entries = new Set()
   unzipSync(bytes, {
@@ -172,10 +197,12 @@ function createArchive(suffix, cwd, paths, required) {
 if (!process.argv.includes('--skip-zip')) {
   createArchive(
     'win-x64',
-    release,
+    packed,
     [dir],
     [
       dir + '/Tandem.exe',
+      dir + '/resources/TandemUpdate.exe',
+      dir + '/tandem-install.json',
       dir + '/resources/app.asar',
       dir + '/快速开始.txt',
       dir + '/docs/执行器.md',
@@ -186,6 +213,7 @@ if (!process.argv.includes('--skip-zip')) {
     'source',
     project,
     [
+      '.github',
       'src',
       'tests',
       'tools',
@@ -202,6 +230,9 @@ if (!process.argv.includes('--skip-zip')) {
       '.prettierrc.json',
     ],
     [
+      '.github/workflows/release.yml',
+      'tools/updater/main_windows.go',
+      'tools/zip.ts',
       'src/main/index.ts',
       'resources/matt/tdd/SKILL.md',
       'docs/工作流.md',
@@ -215,3 +246,6 @@ if (!process.argv.includes('--skip-zip')) {
     ],
   )
 }
+// Remove only the fresh private build tree, never a release or a user installation.
+if (dirname(packed) === resolve('.cache') && basename(packed).startsWith('portable-'))
+  rmSync(packed, { recursive: true, force: true })

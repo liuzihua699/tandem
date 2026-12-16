@@ -117,6 +117,9 @@ export class Engine {
   get busy() {
     return this.active.size > 0 || this.merging.size > 0
   }
+  get scheduling() {
+    return this.queued.size > 0
+  }
   get running() {
     return this.active.size
   }

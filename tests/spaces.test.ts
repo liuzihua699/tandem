@@ -14,6 +14,8 @@ function setup() {
   const git = (...args: string[]) =>
     execFileSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true })
   git('init', '-q')
+  // This fixture asserts exact LF bytes. Do not inherit a developer's or runner's checkout policy.
+  git('config', 'core.autocrlf', 'false')
   writeFileSync(join(root, 'base.txt'), 'stable\n')
   writeFileSync(join(root, '.gitignore'), 'ignored.txt\n')
   git('add', '.')

@@ -8,7 +8,7 @@
 
 ## 从哪里开始
 
-完整解压 Windows 版本的 ZIP，运行 `Tandem.exe`。保留同目录的 DLL、`resources` 和 `locales`。应用是免安装、未签名版本。**从旧版升级请先正常退出旧窗口。** 从 1.8 或更早版本首次升级至 1.9 时，会在本机数据目录的 `backups` 下自动备份。请勿用旧版打开迁移后的数据库。
+完整解压 Windows 版本的 ZIP，运行 `Tandem.exe`。保留同目录的 DLL、`resources` 和 `locales`。**从 1.9 或更早版本升级时，请先正常退出旧窗口，手动解压一次新版。** 从 1.10 起，侧栏会提示新版本，也可到「设置 → 通用」点击「检查更新」。选择「立即更新」后会先校验并试启动，再在空闲时重启。Windows 程序未做 Authenticode 签名，应用内更新单独校验 Ed25519 发布签名和 ZIP 的 SHA-256。请勿用旧版打开迁移后的数据库。
 
 | 你要做的事 | 操作 |
 | --- | --- |
@@ -30,7 +30,19 @@
 3. **开发**　点击「打开需求」，由你启动流程。保留双向问答、Spec 签署、按功能交付和验收。来自 Issue 的需求无需额外填写会议笔记。
 4. **审查**　点击需求顶部的 Issue 编号，检查改动并提交草稿 PR。返修时可追加到原 PR，最终合并交给 GitHub 上的审查者。
 
-[查看准备步骤、权限、失败恢复和测试示例](docs/开发者工作台.md)
+5. **发布**　合并到 `main` 后，[GitHub Actions](https://github.com/liuzihua699/tandem/actions/workflows/release.yml) 自动测试、打包、签名并发布。应用在你确认后才更新。
+
+### 这个 PR 应该升哪个版本
+
+以使用方式和兼容性来判断。在「准备 PR → 合并后发布」选择级别，提交后可在 GitHub 用一个标签覆盖。普通 PR 不选就按小改动发布。检查项会预览版本，合并后按最新正式版重新计算。
+
+| 改动 | 例子 | GitHub 标签 | 从 1.9.0 起 |
+| --- | --- | --- | --- |
+| 小改动（默认） | 修复下拉选项、优化画布体验 | `release:patch` | 1.9.1 |
+| 新增独立能力 | 应用内更新、Issue 工作台 | `release:minor` | 1.10.0 |
+| 不兼容变更 | 旧配置失效，需要用户手动迁移 | `release:major` | 2.0.0 |
+
+[如何升级、处理失败和重跑发布](docs/发布与更新.md) · [开发者工作台](docs/开发者工作台.md)
 
 ## 查看用量和回到工作现场
 
@@ -135,7 +147,7 @@ Tandem 把 [Matt Pocock 的开源技能](https://github.com/mattpocock/skills) �
 
 ## 从源码运行
 
-开发和打包环境为 Windows x64、Node.js 24.13 或兼容的 24.x、npm、Git for Windows。
+开发和打包环境为 Windows x64、Node.js 24.13 或兼容的 24.x、npm、Git for Windows。打包和测试更新器还需要 Go 1.24 或更高版本。
 
 ```powershell
 npm ci
@@ -145,7 +157,9 @@ npm run dev
 ```powershell
 npm run check
 npm test
+npm run test:updater
 npm run package
+npm run e2e:updater
 npm run e2e:package
 ```
 

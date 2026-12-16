@@ -1,3 +1,4 @@
+import { updateActions, type UpdateState } from './updates.ts'
 import { issueCommand } from './issues.ts'
 import { z } from 'zod'
 import { sourceProblem } from './sources.ts'
@@ -229,6 +230,7 @@ export const settingsSchema = z.object({
   defaultProfileId: id.optional(),
   defaultAgent: agentSchema,
   concurrency: z.int().min(1).max(5),
+  automaticUpdates: z.boolean().optional(),
   theme: z.enum(['light', 'dark', 'system']),
   timeout: z.int().min(1).max(240),
 })
@@ -680,9 +682,11 @@ export type Snapshot = {
   runs: RunInfo[]
 }
 export type Notice =
+  | { kind: 'updates'; state: UpdateState }
   | { kind: 'refresh'; flow?: string }
   | { kind: 'trace'; flow: string; node: string; runId: string; event: Trace }
 export const requestSchema = z.discriminatedUnion('cmd', [
+  z.strictObject({ cmd: z.literal('updates'), op: z.enum(updateActions) }),
   z.strictObject({ cmd: z.literal('issues'), action: issueCommand }),
   z.strictObject({ cmd: z.literal('usage'), flow: id.optional() }),
   z.strictObject({ cmd: z.literal('discoverMcp') }),
