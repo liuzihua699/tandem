@@ -1,6 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, existsSync, mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
+import {
+  readFileSync,
+  existsSync,
+  mkdtempSync,
+  writeFileSync,
+  mkdirSync,
+  rmSync,
+  realpathSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { localCatalog } from '../src/main/agents/model-catalog.ts'
@@ -150,7 +158,9 @@ test('网关使用系统密钥库，编辑只更新可见设置。切换地址�
 })
 
 test('按环境读取四种本地模型目录，只返回提供方、配置档和模型 ID，不读取认证文件或输出完整配置', t => {
-  const home = mkdtempSync(join(tmpdir(), 'tandem-catalog-'))
+  // Windows runners may spell TEMP as an 8.3 alias. The catalog intentionally
+  // rejects paths that differ from their resolved directory.
+  const home = mkdtempSync(join(realpathSync.native(tmpdir()), 'tandem-catalog-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const put = (dir: string, file: string, content: string) => {
     const p = join(home, dir)
