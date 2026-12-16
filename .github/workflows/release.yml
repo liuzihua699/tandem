@@ -66,6 +66,8 @@ jobs:
       - run: npm test
       - run: npm run test:updater
       - run: npm run package
+      - name: Verify Issue release advice and guarded pushes with a local Git remote
+        run: npm run e2e:issues -- "release/Tandem-$env:VERSION-win32-x64/Tandem.exe"
       - run: npm run e2e:updater
       - if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

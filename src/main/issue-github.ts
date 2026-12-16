@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { spawn } from 'node:child_process'
+import { releaseSetting, releaseMarker } from '../shared/version.ts'
 import { z } from 'zod'
 import {
   issueBranch,
@@ -30,6 +31,9 @@ const info = z.object({
   archived: z.literal(false),
   permissions: z.object({ push: z.boolean() }),
 })
+const labels = z
+  .array(z.object({ name: z.string() }).or(z.string()))
+  .transform(rows => rows.map(l => (typeof l === 'string' ? l : l.name)))
 const issue = z
   .object({
     number,
@@ -38,7 +42,7 @@ const issue = z
     state: z.enum(['open', 'closed']),
     user: z.object({ login: z.string() }).nullable(),
     assignees: z.array(z.object({ login: z.string() })),
-    labels: z.array(z.object({ name: z.string() }).or(z.string())),
+    labels,
     updated_at: z.string(),
     pull_request: z.never().optional(),
   })
@@ -49,11 +53,12 @@ const issue = z
     state: raw.state,
     author: raw.user?.login || 'ghost',
     assignees: raw.assignees.map(a => a.login),
-    labels: raw.labels.map(l => (typeof l === 'string' ? l : l.name)),
+    labels: raw.labels,
     updated: raw.updated_at,
   }))
 const project = z.object({ full_name: z.literal(repository) })
 const pull = z.object({
+  labels: labels.default([]),
   number,
   state: z.enum(['closed', 'open']),
   draft: z.boolean().optional(),
@@ -64,7 +69,14 @@ const pull = z.object({
 })
 function pullInfo(data: z.infer<typeof pull>, n: number): PullInfo {
   if (data.head.ref !== issueBranch(n)) throw Error('PR 分支不匹配，请核对仓库。')
+  const policy: Pick<PullInfo, 'release' | 'releaseError'> = {}
+  try {
+    policy.release = releaseSetting(data.labels, data.body ?? '')
+  } catch (error) {
+    policy.releaseError = (error as Error).message
+  }
   return {
+    ...policy,
     number: data.number,
     sha: data.head.sha,
     state: data.merged_at ? 'merged' : data.state === 'closed' ? 'closed' : data.draft ? 'draft' : 'open',
@@ -247,7 +259,15 @@ export class GitHub {
     return pullInfo(prior, n)
   }
   async submitPull(n: number, expected: PullIntent) {
-    const { title, body } = checkPullText({ title: expected.title, body: expected.body })
+    // 1.10.0 persisted the canonical marker inside pending PR bodies.
+    // New approvals carry a separate selection; bot / user prose never sets it.
+    const original = expected.body.replace(/\r\n/g, '\n')
+    const legacy = expected.release ? undefined : releaseSetting([], original)
+    const prefix = legacy?.source === 'marker' ? releaseMarker(legacy.level) : ''
+    if (prefix && !original.startsWith(prefix)) throw Error('上次确认的 PR 发布标记不完整，请检查草稿。')
+    const text = checkPullText({ title: expected.title, body: original.slice(prefix.length) })
+    const title = text.title
+    const body = (expected.release ? releaseMarker(expected.release.level) : prefix) + text.body
     const existing = await this.findPull(n, expected)
     if (existing) return existing
     const data = decode(

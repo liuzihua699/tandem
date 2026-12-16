@@ -246,6 +246,46 @@ export function envForChild() {
   return env
 }
 
+// Guard against accidental pushes from native and WSL agents, including old
+// workspaces. This is scoped to child Git commands, not a network sandbox.
+export function issueAgentEnv(source: NodeJS.ProcessEnv, agent: Agent, host: Command['host']) {
+  const env = { ...source }
+  for (const key of Object.keys(env)) {
+    if (
+      /^(GIT_(?:CONFIG.*|ASKPASS|SSH.*)|SSH_ASKPASS)$/i.test(key) ||
+      (agent !== 'copilot' && /^(?:GH|GITHUB)_(?:ENTERPRISE_)?TOKEN$/i.test(key))
+    )
+      delete env[key]
+  }
+  const git = [
+    ['push.default', 'nothing'],
+    ['protocol.tandem-disabled.allow', 'never'],
+    ['remote.origin.pushurl', 'tandem-disabled://push'],
+    ['credential.helper', ''],
+    ...['https://github.com/', 'ssh://git@github.com/', 'git@github.com:'].map(prefix => [
+      'url.tandem-disabled://push/.pushInsteadOf',
+      prefix,
+    ]),
+  ]
+  const policy: Record<string, string> = {
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_CONFIG_COUNT: String(git.length),
+    GH_PROMPT_DISABLED: '1',
+  }
+  // Copilot can rely on the local GitHub session for inference.
+  if (agent !== 'copilot')
+    policy.GH_CONFIG_DIR = host === 'native' && process.platform === 'win32' ? 'NUL' : '/dev/null'
+  git.forEach(([key, value], i) => {
+    policy['GIT_CONFIG_KEY_' + i] = key
+    policy['GIT_CONFIG_VALUE_' + i] = value
+  })
+  if (host === 'wsl') {
+    const inherited = (env.WSLENV || '').split(':').filter(entry => entry && !(entry.split('/')[0] in policy))
+    env.WSLENV = [...inherited, ...Object.keys(policy).map(key => key + '/u')].join(':')
+  }
+  return { ...env, ...policy } as NodeJS.ProcessEnv
+}
+
 function killTree(pid: number, fallback: () => void) {
   if (process.platform === 'win32') {
     const killer = spawn(

@@ -7,6 +7,8 @@ import { AgentSandboxes } from './agents/sandbox.ts'
 import { startMcpSession } from './agents/mcp-session.ts'
 import { chatLinks, materialLinks, sandboxTools } from '../shared/mcp.ts'
 import { cautious } from '../shared/catalog.ts'
+import type { IssueProjects } from './issue-project.ts'
+import { overallVerification } from '../shared/issue-release.ts'
 import type { Store } from './store.ts'
 import {
   change,
@@ -57,7 +59,7 @@ import type {
 } from '../shared/types.ts'
 import { demoJob } from './example.ts'
 import { probe } from './agents/probe.ts'
-import { envForChild, launch, makeCommand } from './agents/process.ts'
+import { envForChild, issueAgentEnv, launch, makeCommand } from './agents/process.ts'
 import { cleanLog } from './agents/stream.ts'
 import { snapshot as workingTree, changes } from './changes.ts'
 
@@ -89,6 +91,7 @@ export class Engine {
   private checks = new Map<string, Promise<Probe>>()
   private queued = new Set<string>()
   private closed = false
+  readonly issueProjects?: IssueProjects
   private spaces?: Spaces
   private chatDir?: string
   private boxes?: AgentSandboxes
@@ -96,14 +99,16 @@ export class Engine {
     if (!this.boxes) throw Error('未配置 Agent 沙箱目录')
     return this.boxes
   }
-  private merging = new Map<string, string>()
+  private projectLocks = new Map<string, string>()
   constructor(
     db: Store,
     load: Parameters<typeof compose>[3],
     notify: (n: Notice) => void,
     copyRoot?: string,
     vault?: Vault,
+    issueProjects?: IssueProjects,
   ) {
+    this.issueProjects = issueProjects
     this.vault = vault
     if (copyRoot) {
       this.spaces = new Spaces(copyRoot)
@@ -115,7 +120,7 @@ export class Engine {
     this.notify = notify
   }
   get busy() {
-    return this.active.size > 0 || this.merging.size > 0
+    return this.active.size > 0 || this.projectLocks.size > 0
   }
   get scheduling() {
     return this.queued.size > 0
@@ -354,7 +359,30 @@ export class Engine {
     }
   }
   private editable(id: string) {
-    if (this.merging.has(id)) throw Error('合入中，请稍后再操作此流程')
+    if (this.projectLocks.has(id)) throw Error('工程正在合入或提交 PR，请稍后再操作此流程。')
+  }
+  async withIssueSubmission<T>(flow: string, work: () => Promise<T>) {
+    this.editable(flow)
+    const w = this.db.active(flow)
+    if (!w.issue || !w.root) throw Error('此需求没有绑定 Issue 工程。')
+    const root = key(w.root)
+    const overlaps = (other: string) => root.startsWith(other) || other.startsWith(root)
+    if (
+      w.auto ||
+      Array.from(this.active.values()).some(t => t.flow === flow || overlaps(t.root)) ||
+      Array.from(this.projectLocks.values()).some(overlaps)
+    )
+      throw Error('请先暂停调度并等待同一工程的任务结束。')
+    return this.withProjectLock(flow, root, work)
+  }
+  private async withProjectLock<T>(flow: string, root: string, work: () => Promise<T>) {
+    this.projectLocks.set(flow, root)
+    try {
+      return await work()
+    } finally {
+      this.projectLocks.delete(flow)
+      this.tick()
+    }
   }
   private storage() {
     if (!this.spaces) throw Error('未配置隔离工作区')
@@ -395,18 +423,14 @@ export class Engine {
       throw Error('请等待同一项目当前批次的任务结束后再合入')
     if (!w.demo && w.steps.find(n => n.space === space && n.kind === 'review')?.reviewed !== digest)
       throw Error('请先完成对应版本的独立审查')
-    this.merging.set(flow, root)
-    try {
+    return this.withProjectLock(flow, root, async () => {
       const files = w.demo ? [] : await this.storage().apply(w.root, space, digest)
       const current = this.db.active(flow)
       finishMerge(current, id, files)
       this.db.save(current)
       this.refresh(flow)
       return current
-    } finally {
-      this.merging.delete(flow)
-      this.tick()
-    }
+    })
   }
   change(flow: string, op: Action) {
     this.editable(flow)
@@ -434,7 +458,7 @@ export class Engine {
   private allowed(w: Workflow, s: Step) {
     const root = key(workspaceOf(w, s) || w.id)
     const overlaps = (other: string) => other.startsWith(root) || root.startsWith(other)
-    if (Array.from(this.merging.values()).some(overlaps)) return false
+    if (Array.from(this.projectLocks.values()).some(overlaps)) return false
     if (w.demo) return true
     const writing = isWrite(s) || cautious(executor(w, s))
     return !Array.from(this.active.values()).some(task => {
@@ -449,7 +473,7 @@ export class Engine {
     if (this.closed) return
     const count = this.db.settings.concurrency
     for (const id of this.queued) {
-      if (this.merging.has(id)) continue
+      if (this.projectLocks.has(id)) continue
       if (this.active.size >= count) break
       const w = this.db.active(id)
       if (!w.auto) {
@@ -690,6 +714,12 @@ export class Engine {
         .catch(room.reject)
     return runId
   }
+  private async verifyIssueTree(w: Workflow) {
+    const project = this.db.issueRecords().links.find(l => l.number === w.issue && l.flow === w.id)?.project
+    if (!this.issueProjects || !project || project.root !== w.root || project.number !== w.issue)
+      throw Error('无法核对当前 Issue 的独立工程，请检查仓库绑定。')
+    return (await this.issueProjects.preview(project)).tree
+  }
   private async execute(
     task: Active,
     w: Workflow,
@@ -717,6 +747,7 @@ export class Engine {
     }
     let cwd = workspaceOf(w, s)
     let reviewed: string | undefined
+    let verifiedTree: string | undefined
     let dispose: (() => void) | undefined
     let session: Awaited<ReturnType<typeof startMcpSession>> | undefined
     let result: Result, baseline: Awaited<ReturnType<typeof workingTree>> | undefined
@@ -774,6 +805,10 @@ export class Engine {
           if (task.cancelled) throw Error('已停止')
           if (s.kind === 'review') reviewed = (await this.storage().preview(w.root, s.space)).digest
           emit({ kind: 'status', title: '使用隔离工作目录', detail: cwd, at: Date.now() })
+        }
+        if (w.issue && !task.consulting && overallVerification(s)) {
+          verifiedTree = await this.verifyIssueTree(w)
+          if (task.cancelled) throw Error('已停止')
         }
         if (task.write) {
           emit({ kind: 'status', title: '记录 Git 工作区初始状态', at: Date.now() })
@@ -842,13 +877,7 @@ export class Engine {
           cmd.env = gatewayEnv(source, secret, cmd.env ?? envForChild(), p.host)
           cmd.redact = secret
         }
-        // GitHub publication belongs to the desk. Copilot may use a GitHub login for model access.
-        if ((w.issueRoom || w.issue) && agent !== 'copilot') {
-          const env = { ...(cmd.env ?? envForChild()) }
-          for (const name of Object.keys(env))
-            if (/^(?:GH|GITHUB)_(?:ENTERPRISE_)?TOKEN$/i.test(name)) delete env[name]
-          cmd.env = env
-        }
+        if (w.issueRoom || w.issue) cmd.env = issueAgentEnv(cmd.env ?? envForChild(), agent, cmd.host)
         if (task.cancelled || this.closed) throw Error('已停止')
         r.host = box ? '沙箱 · ' + box.name : p.host === 'wsl' ? 'WSL ' + (p.distro || '默认发行版') : '本机'
         r.command = cmd.display || [p.path, ...args].join(' ')
@@ -873,6 +902,8 @@ export class Engine {
             '本轮未读全匹配 MCP 规则的资料，研读已暂停。请检查授权和读取规则，或在需求资料中保存正文后重试。',
         }
       }
+      if (verifiedTree && result.status === 'success' && (await this.verifyIssueTree(w)) !== verifiedTree)
+        throw Error('集成验证期间代码已变化，请基于最新代码重新验证。')
       if (reviewed && s.space && result.status === 'success') {
         const patch = await this.storage().preview(w.root, s.space)
         if (patch.digest !== reviewed) throw Error('审查期间隔离区发生变化，请重新审查')
@@ -931,6 +962,11 @@ export class Engine {
       }
     } else {
       settle(latest, s.id, r.id, result, r.evidence)
+      if (verifiedTree) {
+        const checked = node(latest, s.id)
+        const revision = checked.revisions.at(-1)
+        if (checked.status === 'done' && revision?.runId === r.id) revision.releaseTree = verifiedTree
+      }
       if (reviewed && node(latest, s.id).status === 'done') node(latest, s.id).reviewed = reviewed
     }
     if (latest.exchanges?.at(-1)?.id === r.id && latest.exchanges.at(-1)?.revision)

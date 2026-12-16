@@ -1,5 +1,8 @@
 import type { Bot, Message } from './types.ts'
+import type { ReleaseSetting } from './version.ts'
 import { z } from 'zod'
+import { suggestionSchema, type ReleaseReview } from './issue-release.ts'
+import { releaseLevels } from './version.ts'
 export const repository = 'liuzihua699/tandem'
 export const projectURL = 'https://github.com/' + repository
 export type Viewer = { login: string; id: number; base: string; write: boolean }
@@ -26,6 +29,7 @@ export const proposalSchema = z.strictObject({
 export type Proposal = z.infer<typeof proposalSchema>
 const line = z.string().trim().min(1).max(1200)
 const briefSchema = z.strictObject({
+  release: suggestionSchema.optional(),
   name: z
     .string()
     .trim()
@@ -103,18 +107,36 @@ export function issueBranch(number: number) {
 }
 export type IssueProject = { root: string; key: string; number: number; base: string }
 
-export type PullPreview = { digest: string; files: string[]; diff: string; branch: string; base: string }
+export type PullPreview = Omit<ProjectDiff, 'tree'> & { release: ReleaseReview }
+export type ProjectDiff = {
+  tree: string
+  digest: string
+  files: string[]
+  diff: string
+  branch: string
+  base: string
+}
 
+export const approvalSchema = z.strictObject({ level: z.enum(releaseLevels), acknowledged: z.boolean() })
+export type ReleaseApproval = z.infer<typeof approvalSchema>
 export type PullIntent = Proposal & {
+  release?: ReleaseApproval
   sha: string
   digest: string
-  next?: { sha: string; digest: string; title: string }
+  next?: { sha: string; digest: string; title: string; release?: ReleaseApproval }
 }
-export type PullInfo = { number: number; sha: string; state: 'open' | 'draft' | 'closed' | 'merged' }
+export type PullInfo = {
+  release?: ReleaseSetting
+  releaseError?: string
+  number: number
+  sha: string
+  state: 'open' | 'draft' | 'closed' | 'merged'
+}
 export function checkPullText(value: Proposal) {
   const { title, body } = proposalSchema.parse(value)
   const combined = title + '\n' + body
   publicText(combined)
+  if (/<!--\s*tandem-release\b/i.test(combined)) throw Error('发布标记由工作台生成，请删除手写标记后再提交。')
   if (
     /\b(?:close[sd]?|fix(?:e[ds])?|resolve[ds]?)\s*:?\s*(?:[\w.-]+\/[\w.-]+)?(?:#|https?:\/\/)\S+/i.test(
       combined,
@@ -143,6 +165,7 @@ export const issueCommand = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('preview'), number }),
   z.strictObject({
     op: z.literal('submit'),
+    release: approvalSchema,
     number,
     viewerId,
     proposal: proposalSchema,
@@ -151,6 +174,7 @@ export const issueCommand = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('retryPull'), number, viewerId }),
   z.strictObject({
     op: z.literal('update'),
+    release: approvalSchema,
     number,
     viewerId,
     title: proposalSchema.shape.title,

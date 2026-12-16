@@ -163,11 +163,47 @@ test('创建草稿 PR 只指向本仓库的 Issue 分支，自动关联原编号
   })
   await assert.rejects(gh.submitPull(14, request), /超时/)
   const found = await gh.submitPull(14, request)
-  assert.deepEqual(found, { number: 23, state: 'draft', sha })
+  const release = { level: 'patch', source: 'default' }
+  assert.deepEqual(found, { release, number: 23, state: 'draft', sha })
   const later = server(() => ({ ...existing, state: 'closed', merged_at: '2026-12-16' }))
-  assert.deepEqual(await later.pullStatus(14, 23), { number: 23, state: 'merged', sha })
+  assert.deepEqual(await later.pullStatus(14, 23), { release, number: 23, state: 'merged', sha })
   await assert.rejects(gh.submitPull(14, { ...request, sha: 'f'.repeat(40) }), /已有/)
   await assert.rejects(gh.submitPull(14, { ...request, body: 'Closes #23' }), /关联/)
+})
+
+test('升级后重试旧版草稿只保留原先确认的一处发布标记', async () => {
+  const sha = 'a'.repeat(40)
+  let sent = 0
+  const github = server(q => {
+    if (q.method === 'GET') return []
+    const input = q.input as { body: string }
+    assert.equal(input.body, '<!-- tandem-release:minor -->\n\n调整导航\n\nCloses #14')
+    sent++
+    return {
+      number: 23,
+      state: 'open',
+      draft: true,
+      head: { sha, ref: 'codex/issue-14', repo },
+      base: { ref: 'main', repo },
+      body: input.body,
+    }
+  })
+  const saved = {
+    sha,
+    title: '调整导航',
+    body: '<!-- tandem-release:minor -->\r\n\r\n调整导航',
+    digest: 'a'.repeat(64),
+  }
+  assert.deepEqual((await github.submitPull(14, saved)).release, { level: 'minor', source: 'marker' })
+  await assert.rejects(
+    github.submitPull(14, { ...saved, body: saved.body + '\n<!-- tandem-release:major -->' }),
+    /标记/,
+  )
+  await assert.rejects(
+    github.submitPull(14, { ...saved, release: { level: 'patch', acknowledged: true } }),
+    /标记/,
+  )
+  assert.equal(sent, 1)
 })
 
 test('开发者通道 IPC 只接收具体动作，禁止选择其他仓库、目录、命令、分支和用户', async () => {
@@ -175,6 +211,19 @@ test('开发者通道 IPC 只接收具体动作，禁止选择其他仓库、目
   const accepts = (action: unknown) => requestSchema.safeParse({ cmd: 'issues', action }).success
   const claim = { op: 'claim', botId: 'builtin-review', viewerId: 3, number: 49 }
   assert.ok(accepts(claim))
+  const meta = { number: 1, viewerId: 1, digest: 'a'.repeat(64) }
+  for (const action of [
+    { op: 'submit', ...meta, proposal: { title: '改进交付', body: '测试通过' } },
+    { op: 'update', ...meta, title: '补充测试' },
+  ]) {
+    assert.equal(accepts(action), false)
+    assert.equal(accepts({ ...action, release: { level: 'minor', acknowledged: 'true' } }), false)
+    assert.equal(
+      accepts({ ...action, release: { level: 'minor', acknowledged: true, branch: 'main' } }),
+      false,
+    )
+    assert.equal(accepts({ ...action, release: { level: 'minor', acknowledged: false } }), true)
+  }
   for (const bad of [
     { ...claim, number: -1 },
     { ...claim, actor: 'another' },
@@ -217,4 +266,22 @@ test('按文件查看 PR 时严格保留原始差异，区分文件头和加减�
   )
   assert.equal(groups.map(g => g.text).join(''), diff)
   assert.deepEqual(reviewFiles({ files: ['a.ts'], diff }), [])
+})
+
+test('PR 返修读取 GitHub 实际发布级别和来源，冲突时保留远端状态并标记为不可推送', async () => {
+  const pr = {
+    number: 12,
+    state: 'open',
+    draft: true,
+    head: { sha: 'a'.repeat(40), ref: 'codex/issue-14', repo },
+    base: { ref: 'main', repo },
+    body: '<!-- tandem-release:minor -->\n\nCloses #14',
+  }
+  const inspect = (labels: string[], body = pr.body) =>
+    server(() => ({ ...pr, body, labels: labels.map(name => ({ name })) })).pullStatus(14, 12)
+  assert.deepEqual((await inspect([])).release, { level: 'minor', source: 'marker' })
+  assert.deepEqual((await inspect(['bug', 'release:MAJOR'])).release, { level: 'major', source: 'label' })
+  assert.deepEqual((await inspect([], '旧版 PR')).release, { level: 'patch', source: 'default' })
+  assert.match((await inspect(['release:minor', 'release:patch'])).releaseError!, /冲突/)
+  assert.match((await inspect([], '<!-- tandem-release:wrong -->')).releaseError!, /标记/)
 })
