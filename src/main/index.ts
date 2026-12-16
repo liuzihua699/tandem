@@ -1,3 +1,7 @@
+import { GitHub, cliAPI } from './issue-github.ts'
+import { IssueProjects } from './issue-project.ts'
+import { IssueDesk } from './issues.ts'
+import { projectURL, type IssueAction } from '../shared/issues.ts'
 import { adapters } from '../shared/sources.ts'
 import { localCatalog } from './agents/model-catalog.ts'
 import { app, safeStorage, BrowserWindow, dialog, ipcMain, Menu, shell, session, screen } from 'electron'
@@ -25,16 +29,16 @@ app.setAppUserModelId('dev.tandem.studio')
 const testPath = process.env.TANDEM_DATA_DIR
 const hidden = process.env.TANDEM_TEST_HIDDEN === '1'
 if (hidden) {
+  process.on('uncaughtException', e => {
+    console.error(e)
+    app.exit(1)
+  })
   if (
     !testPath ||
     !isAbsolute(testPath) ||
     resolve(testPath).toLowerCase() === resolve(app.getPath('appData'), 'TandemStudio').toLowerCase()
   )
     app.exit(2)
-  process.on('uncaughtException', e => {
-    console.error(e)
-    app.exit(1)
-  })
   // A failed headless test must never fall back to a desktop dialog or activate the real window.
   const blocked = () => {
     throw Error('隐藏测试禁止打开系统窗口，请显式提供模拟文件选择器')
@@ -58,6 +62,45 @@ let win: BrowserWindow
 let db: Store
 let engine: Engine
 let quitting = false
+let desk: IssueDesk
+function issueAction(a: IssueAction) {
+  switch (a.op) {
+    case 'view':
+      return desk.view()
+    case 'sync':
+      return desk.sync()
+    case 'begin':
+      return desk.begin(a.botId)
+    case 'discard':
+      return desk.discard(a.id)
+    case 'say':
+      return desk.say(a.id, a.text)
+    case 'propose':
+      return desk.propose(a.id)
+    case 'save':
+      return desk.saveProposal(a.id, a.proposal)
+    case 'publish':
+      return desk.publish(a.id, a.proposal, a.viewerId)
+    case 'allowRetry':
+      return desk.allowRetry(a.id)
+    case 'claim':
+      return desk.claim(a.number, a.botId, a.viewerId)
+    case 'stop':
+      return desk.stop(a.key)
+    case 'preview':
+      return desk.preview(a.number)
+    case 'submit':
+      return desk.submit(a.number, a.proposal, a.digest, a.viewerId)
+    case 'retryPull':
+      return desk.retryPull(a.number, a.viewerId)
+    case 'update':
+      return desk.update(a.number, a.title, a.digest, a.viewerId)
+    case 'open':
+      return shell.openExternal(projectURL + (a.target === 'issue' ? '/issues/' : '/pull/') + a.number)
+    case 'site':
+      return shell.openExternal(a.target === 'repo' ? projectURL + '/issues' : 'https://cli.github.com/')
+  }
+}
 async function handle(req: Request): Promise<unknown> {
   if (
     hidden &&
@@ -67,6 +110,8 @@ async function handle(req: Request): Promise<unknown> {
   )
     throw Error('隐藏测试不打开窗口')
   switch (req.cmd) {
+    case 'issues':
+      return issueAction(req.action)
     case 'discoverMcp':
       return discoverMcp()
     case 'checkMcp':
@@ -343,19 +388,22 @@ function create() {
       dialog.showMessageBoxSync(win, { type: 'info', message: 'Agent 正在安装，请在结束后关闭。' })
       return
     }
-    if (!quitting && engine.busy) {
+    if (!quitting && (engine.busy || desk.busy)) {
       e.preventDefault()
       const choice = dialog.showMessageBoxSync(win, {
         type: 'warning',
         title: '还有任务正在运行',
-        message: '停止所有运行中的节点并退出？',
-        detail: '已保存对话和动向。如果节点正在写代码，重新运行前请检查工作区。',
+        message: desk.busy ? 'Issue 工作台正在处理任务，确定退出？' : '停止所有运行中的节点并退出？',
+        detail: desk.busy
+          ? '已发出的 GitHub 请求可能完成。下次进入工作台时请先同步核对。'
+          : '已保存对话和动向。如果节点正在写代码，重新运行前请检查工作区。',
         buttons: ['继续运行', '停止并退出'],
         cancelId: 0,
         defaultId: 0,
       })
       if (choice === 0) return
       quitting = true
+      desk.dispose()
       engine.shutdown()
       const start = Date.now()
       const timer = setInterval(() => {
@@ -423,6 +471,27 @@ else {
           },
         },
       )
+      // Hidden suites never access the user's remote, even if their fixture is missing.
+      const fixtureNode =
+        hidden && process.env.TANDEM_TEST_FIXTURES === '1' && process.env.TANDEM_TEST_GH_NODE
+      const hub = hidden
+        ? new GitHub(
+            fixtureNode && isAbsolute(fixtureNode)
+              ? cliAPI(fixtureNode, [join(data, 'github.cjs')])
+              : async () => {
+                  throw Error('隐藏测试未启用 GitHub 模拟服务。')
+                },
+          )
+        : new GitHub()
+      desk = new IssueDesk(
+        engine,
+        hub,
+        () => {
+          if (win && !win.isDestroyed() && !win.webContents.isDestroyed())
+            win.webContents.send('tandem:notice', { kind: 'refresh' })
+        },
+        new IssueProjects(join(data, 'issue-projects'), hidden ? join(data, 'test-upstream.git') : undefined),
+      )
       ipcMain.handle('tandem:call', async (event, value) => {
         try {
           if (
@@ -451,6 +520,7 @@ else {
     })
   app.on('window-all-closed', () => app.quit())
   app.on('will-quit', () => {
+    desk?.dispose()
     engine?.dispose()
     db?.close()
   })

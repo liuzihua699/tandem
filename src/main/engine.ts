@@ -124,7 +124,7 @@ export class Engine {
     this.notify({ kind: 'refresh', flow })
   }
   snapshot(id?: string, remember = true): Snapshot {
-    const items = this.db.list()
+    const items = this.db.list().filter(item => !item.issueRoom)
     const ids = items.filter(i => !i.archivedAt)
     const archives = items.filter(i => i.archivedAt).sort((a, b) => b.archivedAt! - a.archivedAt!)
     const last = this.db.last
@@ -148,7 +148,7 @@ export class Engine {
   archive(id: string) {
     this.editable(id)
     const w = this.db.get(id)
-    if (w.demo) throw Error('仅可归档需求和对话')
+    if (w.demo || w.issueRoom) throw Error('仅可归档需求和对话')
     if (w.archivedAt) return
     if (summary(w).running || Array.from(this.active.values()).some(task => task.flow === id))
       throw Error('有任务正在运行，请等待结束或先停止再归档')
@@ -171,7 +171,8 @@ export class Engine {
     this.db.save(w)
     this.refresh()
   }
-  chat(p: ChatInput) {
+  chat(p: ChatInput, issueRoom = false) {
+    if (issueRoom && (p.root || p.write || !p.bot)) throw Error('Issue 讨论需要角色和独立的只读环境。')
     const w = createFlow(
       { name: '新对话', goal: '', root: p.root, agent: p.agent },
       this.db.template(blankId),
@@ -183,6 +184,10 @@ export class Engine {
       if (!this.chatDir) throw Error('缺少本地对话目录')
       w.root = join(this.chatDir, w.id)
       mkdirSync(w.root, { recursive: true })
+    }
+    if (issueRoom) {
+      w.issueRoom = true
+      w.name = 'Issue 讨论 · ' + p.bot!.name
     }
     w.chat = { bound: !!p.root }
     w.origin = '独立对话'
@@ -196,12 +201,18 @@ export class Engine {
       },
     ]
     this.db.save(w)
-    this.db.last = w.id
+    if (!issueRoom) this.db.last = w.id
     this.refresh()
     return w
   }
+  issueTurn(flow: string, text: string, guide: string) {
+    return new Promise<string>((resolve, reject) => {
+      this.executeNode(flow, 'dialog', text, undefined, { guide, resolve, reject })
+    })
+  }
   renameChat(id: string, name: string) {
     const w = this.db.active(id)
+    if (w.issueRoom) throw Error('请在 Issue 工作台管理讨论。')
     if (!w.chat) throw Error('该项目不是独立对话')
     w.name = name
     w.updated = Date.now()
@@ -243,6 +254,7 @@ export class Engine {
     this.editable(request.target)
     const source = this.db.active(request.flow)
     const dest = request.flow === request.target ? source : this.db.active(request.target)
+    if (source.issueRoom || dest.issueRoom) throw Error('Issue 讨论不参与跨需求交付。')
     const result = deliver(source, dest, request)
     if (!request.preview) {
       this.db.transfer(source, dest)
@@ -396,6 +408,7 @@ export class Engine {
   change(flow: string, op: Action) {
     this.editable(flow)
     const w = this.db.active(flow)
+    if (w.issueRoom) throw Error('请在 Issue 工作台中操作。')
     if (w.chat && op.type !== 'write' && op.type !== 'assign') throw Error('独立对话不使用工作流编排')
     if (
       op.type === 'project' &&
@@ -600,12 +613,23 @@ export class Engine {
     }
     return this.executeNode(flow, id, text)
   }
-  private executeNode(flow: string, id: string, text: string, followUpOf?: string) {
+  private executeNode(
+    flow: string,
+    id: string,
+    text: string,
+    followUpOf?: string,
+    room?: { guide: string; resolve: (text: string) => void; reject: (e: Error) => void },
+  ) {
     if (this.closed) throw Error('窗口正在关闭')
     this.editable(flow)
     const w = this.db.active(flow),
       s = node(w, id),
       settings = this.db.settings
+    if (
+      !!room !== !!w.issueRoom ||
+      (room && (w.chat?.bound !== false || s.write || w.writeAllowed || !s.bot))
+    )
+      throw Error('请在 Issue 工作台中发起只读对话。')
     if (s.merge) throw Error('请在产出中核对并合入')
     if (this.active.size >= settings.concurrency) throw Error('已达到并发上限，请等待当前执行结束')
     if (!this.allowed(w, s)) throw Error('同一工程正在使用中。为避免并发写入，请在本次运行结束后操作。')
@@ -617,7 +641,7 @@ export class Engine {
       w.name = Array.from(user.replace(/\s+/g, ' ')).slice(0, 32).join('')
     if (s.kind === 'ask' && s.messages.slice(s.startIndex).some(m => m.role === 'ai') && !text.trim())
       throw Error('请回答上一条问题')
-    const prompt = compose(w, s, user, this.load, settings, !!followUpOf)
+    const prompt = (room ? room.guide + '\n\n' : '') + compose(w, s, user, this.load, settings, !!followUpOf)
     if (prompt.length > 650000) throw Error('本次上下文过长，请精简资料或拆分工作流。没有截断或发送。')
     const runId = crypto.randomUUID()
     begin(w, id, user, runId, !!followUpOf)
@@ -650,7 +674,17 @@ export class Engine {
     }
     this.active.set(runId, task)
     this.refresh(flow)
-    void this.execute(task, w, s, prompt, user, info, settings)
+    const execution = this.execute(task, w, s, prompt, user, info, settings)
+    if (room)
+      void execution
+        .then(() => {
+          if (this.closed) throw Error('应用已关闭')
+          const step = node(this.db.active(flow), id)
+          const answer = step.messages.find(m => m.runId === runId && m.role === 'ai')
+          if (!answer) throw Error(step.lastError || '未收到有效回复')
+          room.resolve(answer.text)
+        })
+        .catch(room.reject)
     return runId
   }
   private async execute(
@@ -762,10 +796,11 @@ export class Engine {
         })
         const { args } = route
         dispose = route.dispose
-        const links = task.consulting ? [] : w.chat ? chatLinks(user) : materialLinks(materialsFor(w, s))
+        const links =
+          task.consulting || w.issueRoom ? [] : w.chat ? chatLinks(user) : materialLinks(materialsFor(w, s))
         if (box?.reviewMcp && links.length && s.kind === 'read')
           throw Error('旧版链接读取授权已停用，请在 Agent 沙箱重新选择 MCP 工具，或在资料中保存正文。')
-        if (box?.grants?.length && isolated && agent === 'codex') {
+        if (!w.issueRoom && box?.grants?.length && isolated && agent === 'codex') {
           const controller = new AbortController()
           task.stop = () => controller.abort()
           session = await startMcpSession(
@@ -803,6 +838,13 @@ export class Engine {
           const secret = await this.gatewayKey(source)
           cmd.env = gatewayEnv(source, secret, cmd.env ?? envForChild(), p.host)
           cmd.redact = secret
+        }
+        // GitHub publication belongs to the desk. Copilot may use a GitHub login for model access.
+        if ((w.issueRoom || w.issue) && agent !== 'copilot') {
+          const env = { ...(cmd.env ?? envForChild()) }
+          for (const name of Object.keys(env))
+            if (/^(?:GH|GITHUB)_(?:ENTERPRISE_)?TOKEN$/i.test(name)) delete env[name]
+          cmd.env = env
         }
         if (task.cancelled || this.closed) throw Error('已停止')
         r.host = box ? '沙箱 · ' + box.name : p.host === 'wsl' ? 'WSL ' + (p.distro || '默认发行版') : '本机'
@@ -942,8 +984,11 @@ export class Engine {
       }
     this.refresh(flow)
   }
-  delete(id: string) {
+  delete(id: string, discussion = false) {
     this.editable(id)
+    const w = this.db.get(id)
+    if (w.issue) throw Error('此需求已关联 GitHub Issue，请使用归档保留关联。')
+    if (!!w.issueRoom !== discussion) throw Error('请在 Issue 工作台管理讨论。')
     this.db.delete(id)
     this.queued.delete(id)
     this.refresh()

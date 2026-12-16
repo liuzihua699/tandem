@@ -174,7 +174,13 @@ if (!process.argv.includes('--skip-zip')) {
     'win-x64',
     release,
     [dir],
-    [dir + '/Tandem.exe', dir + '/resources/app.asar', dir + '/快速开始.txt', dir + '/docs/执行器.md'],
+    [
+      dir + '/Tandem.exe',
+      dir + '/resources/app.asar',
+      dir + '/快速开始.txt',
+      dir + '/docs/执行器.md',
+      dir + '/docs/开发者工作台.md',
+    ],
   )
   createArchive(
     'source',
@@ -199,6 +205,9 @@ if (!process.argv.includes('--skip-zip')) {
       'src/main/index.ts',
       'resources/matt/tdd/SKILL.md',
       'docs/工作流.md',
+      'docs/开发者工作台.md',
+      'tools/e2e-issues.mjs',
+      'src/main/issues.ts',
       'docs/执行器.md',
       'docs/角色与执行器.md',
       'docs/快速开始.txt',

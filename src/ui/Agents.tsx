@@ -2,15 +2,7 @@ import { useState } from 'react'
 import { Bot as BotIcon, Box, ChevronDown, RefreshCcw, SlidersHorizontal } from 'lucide-react'
 import { agents, names } from '../shared/types'
 import type { Agent, Bot, ModelSource, AgentConfig, Settings } from '../shared/types'
-import {
-  allBots,
-  builtinBots,
-  isBuiltin,
-  type Choice,
-  roleBot,
-  defaultExecution,
-  profileExecution,
-} from '../shared/bots'
+import { allBots, isBuiltin, type Choice, roleBot, defaultExecution, profileExecution } from '../shared/bots'
 import {
   describeExecution,
   execution,
@@ -245,6 +237,7 @@ export function AgentSelect({
   )
 }
 export function BotSelect({
+  exclude,
   bot,
   change,
   brief = false,
@@ -254,6 +247,7 @@ export function BotSelect({
   source,
 }: {
   bot?: Bot
+  exclude?: string
   change: (b?: Bot) => void
   brief?: boolean
   empty?: string
@@ -263,7 +257,7 @@ export function BotSelect({
 }) {
   const { settings } = useStudio()
   const library = source || settings
-  const list = allBots(library)
+  const list = allBots(library).filter(b => b.id !== exclude)
   const existing = list.find(b => b.id === bot?.id)
   const outdated =
     bot &&
@@ -313,7 +307,7 @@ export function BotSelect({
       {list.some(b => !isBuiltin(b)) && (
         <optgroup label="我的 Bot">{list.filter(b => !isBuiltin(b)).map(item)}</optgroup>
       )}
-      <optgroup label="内置 Bot">{builtinBots(library).map(item)}</optgroup>
+      <optgroup label="内置 Bot">{list.filter(isBuiltin).map(item)}</optgroup>
     </Select>
   )
 }

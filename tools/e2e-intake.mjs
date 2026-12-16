@@ -3,9 +3,9 @@
 import { captureHidden } from './desktop.mjs'
 import { _electron as electron } from 'playwright'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync } from 'node:fs'
 import { join, resolve, basename } from 'node:path'
-import { unzipSync } from 'fflate'
+import { strFromU8, unzipSync } from 'fflate'
 import { defaults, agents } from '../src/shared/types.ts'
 mkdirSync('.local', { recursive: true })
 mkdirSync('artifacts', { recursive: true })
@@ -195,8 +195,16 @@ try {
   await p.locator('.document-ledger').waitFor()
   assert.equal(await p.locator('.document-ledger .document-links button').count(), 5)
   await click('导出签署文档 ZIP', p.locator('.document-ledger'))
-  await wait(async () => existsSync(zip))
-  assert.equal(Object.keys(unzipSync(readFileSync(zip))).length, 5)
+  // A file can already exist while writeFile is still flushing the archive.
+  await p.getByText('已导出签署文档 ZIP', { exact: true }).waitFor()
+  const signed = unzipSync(readFileSync(zip))
+  assert.equal(Object.keys(signed).length, 5)
+  assert.match(strFromU8(signed['01-Spec-v1.md']), /同一申请只退款一次/)
+  for (const [i, doc] of docs.entries()) {
+    const name = doc.document.name
+    const text = strFromU8(signed['0' + (i + 2) + '-' + name + '-v1.md'])
+    assert.equal(text, '## ' + name + '\n\n按申请单号和订单版本核对幂等行为。')
+  }
   const plan = await call('prompt', { flow, id: 'plan', text: '' })
   for (const d of docs) assert.ok(plan.includes(d.document.name))
   const tid = await call('saveTemplate', { flow, name: '网关需求流程', description: '' })

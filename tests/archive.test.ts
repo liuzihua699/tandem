@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -280,5 +280,46 @@ test('1.7 数据升级会备份一次，原有显式 Codex Bot 不改绑，其�
     )
   } finally {
     original.close()
+  }
+})
+
+test('升级 1.8 工作台时完整备份，普通需求与自定义执行器不变，重开不会重复迁移', t => {
+  const root = mkdtempSync(join(tmpdir(), 'tandem-developer-upgrade-'))
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 4 }))
+  const path = join(root, 'studio.sqlite')
+  const prior = new Store(path)
+  const settings = { ...prior.settings, defaultAgent: 'pi' as const }
+  prior.settings = settings
+  const original = engine(prior)
+  const w = prior.get(original.create(project).id)
+  const old = original.create({ ...project, name: '已归档' })
+  original.archive(old.id)
+  prior.close()
+  const mark = new DatabaseSync(path)
+  mark.exec('PRAGMA user_version=5')
+  mark.close()
+  const next = new Store(path)
+  try {
+    const snapshot = engine(next).snapshot(w.id)
+    assert.deepEqual(snapshot.flow, w)
+    assert.equal(snapshot.archives[0].id, old.id)
+    assert.deepEqual(snapshot.settings, settings)
+    assert.deepEqual(next.issueRecords(), { items: [], discussions: [], links: [] })
+    assert.ok(snapshot.flow!.steps.some(s => s.kind === 'meeting'))
+  } finally {
+    next.close()
+  }
+  const again = new Store(path)
+  again.close()
+  const backups = readdirSync(join(root, 'backups'))
+  assert.equal(backups.length, 1)
+  assert.match(backups[0], /^studio-before-1\.9-/)
+  const restore = new DatabaseSync(join(root, 'backups', backups[0]), { readOnly: true })
+  try {
+    assert.equal(restore.prepare('PRAGMA user_version').get()?.user_version, 5)
+    assert.equal(restore.prepare('PRAGMA integrity_check').get()?.integrity_check, 'ok')
+    assert.equal(restore.prepare('SELECT COUNT(*) AS n FROM flows').get()?.n, 2)
+  } finally {
+    restore.close()
   }
 })

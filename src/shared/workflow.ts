@@ -187,6 +187,8 @@ export const summary = (w: Workflow): Summary => {
     attentionLabel: current?.status === 'waiting' && isExecution(current) ? waitingLabel(current) : undefined,
     archivedAt: w.archivedAt,
     chat: !!w.chat,
+    issueRoom: w.issueRoom,
+    issue: w.issue,
     stage: current ? stagesOf(w)[current.phase] : undefined,
     current: current && workTitle(w, current),
     currentId: current?.id,
