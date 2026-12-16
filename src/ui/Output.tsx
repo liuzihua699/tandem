@@ -250,6 +250,16 @@ export function Output() {
                       {done ? '执行器报告通过' : s.status === 'waiting' ? waitingLabel(s) : '上次执行结果'}
                     </div>
                   ))}
+                {!old &&
+                  done &&
+                  !s.stale &&
+                  !s.proofIssue &&
+                  chosen.report?.kind === 'done' &&
+                  chosen.report.release && (
+                    <div className="verdict">
+                      发布建议 · {chosen.report.release.level} · {chosen.report.release.reason}
+                    </div>
+                  )}
                 {!old && done && <ReleaseList steps={s.kind === 'accept' ? undefined : [s]} />}
                 {s.kind === 'plan' && !done && !old && chosen.by !== 'human' ? (
                   <PlanPreview raw={chosen.content} />

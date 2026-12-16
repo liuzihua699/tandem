@@ -22,6 +22,7 @@ import { issueBranch, type Issue, type IssueLink, type PullPreview, type Brief }
 import { api, cn, Button, IconButton, Markdown, useStudio, when } from './ui'
 import { BotSelect } from './Agents'
 import { Alert, Busy, issue, Milestones, useDesk, useTask } from './IssueUI'
+import { releaseText } from '../shared/issue-release'
 import { IssuePull } from './IssuePull'
 import { Messages } from './IssueDiscussion'
 
@@ -134,6 +135,13 @@ function BriefSection({ brief }: { brief: Brief }) {
       </summary>
       <div className="iw-brief">
         <p>{brief.goal}</p>
+        {brief.release && (
+          <section>
+            <h4>认领预判 · {brief.release.level}</h4>
+            <p>{releaseText[brief.release.level]}</p>
+            <p>{brief.release.reason}</p>
+          </section>
+        )}
         {(
           [
             ['范围与边界', brief.scope],
@@ -198,6 +206,7 @@ function Demand({ item, link }: { item: Issue; link: IssueLink }) {
         body:
           '核对并继续提交已确认的版本 ' +
           waiting.sha.slice(0, 10) +
+          (waiting.release ? '（已确认 ' + waiting.release.level + '）' : '') +
           '。如果 GitHub 已创建此 PR，将直接找回。不会包含确认后的新改动。',
         ok: '继续提交',
       }))
@@ -283,8 +292,10 @@ function Demand({ item, link }: { item: Issue; link: IssueLink }) {
               ]
             }{' '}
             · #{pull.number}
+            {pull.release && ' · ' + pull.release.level}
           </div>
         )}
+        {pull?.releaseError && <Alert>{pull.releaseError}</Alert>}
         {waiting && !status && (
           <div className="iw-hold">
             <b>核对上次提交 · {waiting.sha.slice(0, 10)}</b>

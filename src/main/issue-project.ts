@@ -7,7 +7,7 @@ import {
   issueBranch,
   projectURL,
   type IssueProject,
-  type PullPreview,
+  type ProjectDiff,
   type Viewer,
   publicText,
 } from '../shared/issues.ts'
@@ -122,6 +122,11 @@ export class IssueProjects {
       'tandem',
     ])
     const root = join(dir, 'tandem')
+    // The working copy is for reading, editing and testing. Only the separate
+    // reviewed index in base.git has a publishing path.
+    await git(root, ['config', 'protocol.tandem-disabled.allow', 'never'])
+    await git(root, ['remote', 'set-url', '--push', 'origin', 'tandem-disabled://push'])
+    await git(root, ['config', 'push.default', 'nothing'])
     await git(root, ['remote', 'set-url', 'origin', this.remote])
     await git(root, ['switch', '-c', branch])
     return { root, key, number, base }
@@ -192,7 +197,7 @@ export class IssueProjects {
       const digest = createHash('sha256')
         .update(JSON.stringify([w.number, base, tree, diff]))
         .digest('hex')
-      const preview: PullPreview = { files, diff, branch: issueBranch(w.number), base, digest }
+      const preview: ProjectDiff = { tree, files, diff, branch: issueBranch(w.number), base, digest }
       return { preview, tree, dir }
     } finally {
       await unlink(index).catch(() => {})

@@ -384,6 +384,8 @@ export type Message = {
   runId?: string
 }
 export type Revision = {
+  /** Tree verified by the host. Never accepted from an agent report. */
+  releaseTree?: string
   verified?: Record<number, { note: string; at: number }>
   report?: import('./resolution.ts').Resolution
   id: string

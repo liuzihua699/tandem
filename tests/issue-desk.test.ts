@@ -48,6 +48,8 @@ function setup(t: TestContext, handle?: (q: ApiCall) => unknown) {
     () => '',
     () => {},
     join(root, 'spaces'),
+    undefined,
+    new IssueProjects(join(root, 'work'), join(root, 'tandem')),
   )
   const settings = db.settings
   settings.agents.codex = { host: 'native', executable, model: 'sample', distro: '' }
@@ -58,8 +60,7 @@ function setup(t: TestContext, handle?: (q: ApiCall) => unknown) {
     if (!handle) throw Error('Unexpected external request')
     return handle(req)
   })
-  const restart = () =>
-    new IssueDesk(engine, hub, () => {}, new IssueProjects(join(root, 'work'), join(root, 'tandem')))
+  const restart = () => new IssueDesk(engine, hub, () => {})
   t.after(() => {
     engine.dispose()
     db.close()
@@ -178,6 +179,12 @@ test('指定不同的 Bot 认领，单独研读公开内容，转为一条可点
   assert.equal(assigned, 1)
   const w = engine.snapshot(key).flow!
   assert.equal(w.issue, 31)
+  assert.deepEqual(restart().view().links[0].brief?.release, {
+    level: 'minor',
+    reason: '预计会新增可选的需求对齐方式。',
+  })
+  assert.match(w.materials[1].content, /认领预判.*minor/)
+  assert.equal(renewed.view().links[0].submission, undefined)
   assert.equal(w.auto, false)
   assert.equal(w.writeAllowed, false)
   assert.equal(
@@ -227,11 +234,15 @@ test('PR 只提交已核对的独立副本。过期预览、意外账号和额�
       return q.pages ? [[item]] : item
     }
     assert.ok(q.path.endsWith('/pulls'))
+    assert.throws(() => engine.archive(flow), /提交 PR/)
+    assert.throws(() => engine.change(flow, { type: 'write', allow: true }), /提交 PR/)
+    assert.throws(() => engine.run(flow, 'read', '追加操作'), /提交 PR/)
     const draft = q.input as { base: string; body: string; head: string; draft: boolean }
     assert.equal(draft.draft, true)
     assert.equal(draft.base, 'main')
     assert.equal(draft.head, 'codex/issue-31')
     assert.ok(draft.body.endsWith('Closes #31'))
+    assert.equal(draft.body, '<!-- tandem-release:patch -->\n\n测试通过\n\nCloses #31')
     const sha = execFileSync(gitBinary!, ['-C', join(root, 'tandem'), 'rev-parse', draft.head], {
       windowsHide: true,
       encoding: 'utf8',
@@ -259,16 +270,24 @@ test('PR 只提交已核对的独立副本。过期预览、意外账号和额�
   const old = await desk.preview(31)
   writeFileSync(path, '// after')
   const payload = { title: '让会议可选', body: '测试通过' }
-  await assert.rejects(desk.submit(31, payload, old.digest, 25), /账号/)
-  await assert.rejects(desk.submit(31, payload, old.digest, 17), /变化/)
+  const manual = { level: 'patch' as const, acknowledged: true }
+  await assert.rejects(desk.submit(31, payload, old.digest, 25, manual), /账号/)
+  await assert.rejects(desk.submit(31, payload, old.digest, 17, manual), /变化/)
   const current = await desk.preview(31)
-  await assert.rejects(desk.submit(31, { ...payload, body: 'Fixes #1' }, current.digest, 17), /额外/)
+  await assert.rejects(desk.submit(31, { ...payload, body: 'Fixes #1' }, current.digest, 17, manual), /额外/)
   assert.equal(sent, 0)
-  await assert.rejects(desk.submit(31, payload, current.digest, 17), /超时/)
+  await assert.rejects(desk.submit(31, payload, current.digest, 17, manual), /超时/)
+  assert.equal(engine.busy, false)
   const restored = restart()
+  assert.deepEqual(restored.view().links[0].submission!.release, manual)
   assert.equal(restored.view().links[0].submission!.sha, pr.head.sha)
   await restored.sync()
-  assert.deepEqual(restored.view().links[0].pull, { number: 74, state: 'draft', sha: pr.head.sha })
+  assert.deepEqual(restored.view().links[0].pull, {
+    release: { level: 'patch', source: 'marker' },
+    number: 74,
+    state: 'draft',
+    sha: pr.head.sha,
+  })
   assert.equal(sent, 1)
   assert.equal((await restored.preview(31)).files.length, 0)
   writeFileSync(path, '// review feedback')
@@ -276,7 +295,7 @@ test('PR 只提交已核对的独立副本。过期预览、意外账号和额�
   assert.match(changes.diff, /-\/\/ after/)
   lastHead = pr.head.sha
   breakAfterPush = true
-  await assert.rejects(restored.update(31, '验证返修', changes.digest, viewer.id), /更新后超时/)
+  await assert.rejects(restored.update(31, '验证返修', changes.digest, viewer.id, manual), /更新后超时/)
   assert.equal(restored.view().links[0].submission?.next?.sha, pr.head.sha)
   breakAfterPush = false
   const recovered = restart()
@@ -291,7 +310,7 @@ test('PR 只提交已核对的独立副本。过期预览、意外账号和额�
   item.state = 'closed'
   await recovered.sync()
   assert.equal(recovered.view().links[0].pull?.state, 'merged')
-  await assert.rejects(recovered.update(31, '合并后', changes.digest, viewer.id), /合并|关闭/)
+  await assert.rejects(recovered.update(31, '合并后', changes.digest, viewer.id, manual), /合并|关闭/)
   assert.equal(sent, 1)
 })
 
@@ -315,4 +334,48 @@ test('讨论和认领使用独立的只读 Bot，工作台登录凭据不随环�
     if (old === undefined) delete process.env.GH_TOKEN
     else process.env.GH_TOKEN = old
   }
+})
+
+test('认领预判不授权推送，未验收时必须显式确认，用户文本不能夹带发布标记', async t => {
+  const item = { ...remote, assignees: [viewer] }
+  let writes = 0
+  const { desk, root, engine } = setup(t, q => {
+    if (q.method !== 'GET') {
+      writes++
+      throw Error('unexpected write')
+    }
+    return q.pages ? [[item]] : item
+  })
+  source(root)
+  await desk.sync()
+  const flow = await desk.claim(31, 'builtin-build', 17)
+  writeFileSync(join(engine.snapshot(flow).flow!.root, 'source.ts'), '// update')
+  const preview = await desk.preview(31)
+  assert.equal(preview.release.recommended, undefined)
+  assert.equal(preview.release.incomplete, true)
+  const proposal = { title: '优化会议节点', body: '已有笔记仍可使用' }
+  const attempt = { level: 'patch' as const, acknowledged: false }
+  await assert.rejects(desk.submit(31, proposal, preview.digest, 17, attempt), /核对发布/)
+  const manual = { ...attempt, acknowledged: true }
+  await assert.rejects(
+    desk.submit(
+      31,
+      { ...proposal, body: '<!-- tandem-release:major -->\\n重写版本' },
+      preview.digest,
+      17,
+      manual,
+    ),
+    /标记/,
+  )
+  engine.change(flow, { type: 'write', allow: true })
+  await assert.rejects(desk.submit(31, proposal, preview.digest, 17, manual), /变化/)
+  assert.equal(desk.view().links[0].submission, undefined)
+  assert.equal(writes, 0)
+  assert.equal(
+    execFileSync(gitBinary!, ['-C', join(root, 'tandem'), 'branch', '--list', 'codex/*'], {
+      windowsHide: true,
+      encoding: 'utf8',
+    }).trim(),
+    '',
+  )
 })

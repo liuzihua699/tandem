@@ -115,11 +115,11 @@ function issueAction(a: IssueAction) {
     case 'preview':
       return desk.preview(a.number)
     case 'submit':
-      return desk.submit(a.number, a.proposal, a.digest, a.viewerId)
+      return desk.submit(a.number, a.proposal, a.digest, a.viewerId, a.release)
     case 'retryPull':
       return desk.retryPull(a.number, a.viewerId)
     case 'update':
-      return desk.update(a.number, a.title, a.digest, a.viewerId)
+      return desk.update(a.number, a.title, a.digest, a.viewerId, a.release)
     case 'open':
       return shell.openExternal(projectURL + (a.target === 'issue' ? '/issues/' : '/pull/') + a.number)
     case 'site':
@@ -506,6 +506,7 @@ else {
             return (await safeStorage.decryptStringAsync(data)).result
           },
         },
+        new IssueProjects(join(data, 'issue-projects'), hidden ? join(data, 'test-upstream.git') : undefined),
       )
       // Hidden suites never access the user's remote, even if their fixture is missing.
       const fixtureNode =
@@ -519,15 +520,10 @@ else {
                 },
           )
         : new GitHub()
-      desk = new IssueDesk(
-        engine,
-        hub,
-        () => {
-          if (win && !win.isDestroyed() && !win.webContents.isDestroyed())
-            win.webContents.send('tandem:notice', { kind: 'refresh' })
-        },
-        new IssueProjects(join(data, 'issue-projects'), hidden ? join(data, 'test-upstream.git') : undefined),
-      )
+      desk = new IssueDesk(engine, hub, () => {
+        if (win && !win.isDestroyed() && !win.webContents.isDestroyed())
+          win.webContents.send('tandem:notice', { kind: 'refresh' })
+      })
       updates = portableUpdates(data, updateBlocker, state => {
         if (win && !win.isDestroyed() && !win.webContents.isDestroyed())
           win.webContents.send('tandem:notice', { kind: 'updates', state })

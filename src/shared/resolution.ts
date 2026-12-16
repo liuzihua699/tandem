@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { suggestionSchema } from './issue-release.ts'
 import type { Step, Workflow, Revision } from './types.ts'
 
 const line = (limit: number) =>
@@ -11,6 +12,7 @@ const line = (limit: number) =>
 const reportSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('done'),
+    release: suggestionSchema.optional(),
     checks: z.array(line(300)).max(12).optional(),
   }),
   z.strictObject({
@@ -29,7 +31,10 @@ export const displayText = (text: string) => text.replace(/\s*\[TANDEM:(PASS|CHA
 
 // Only the final answer can supply metadata. Never infer a pass, new tool grant or
 // retry from natural language, intermediate output, or a historical conversation.
-export function readResolution(text: string): { content: string; report?: Resolution; error?: string } {
+export function readResolution(
+  text: string,
+  allowRelease = false,
+): { content: string; report?: Resolution; error?: string } {
   const decision = verdict(text)
   const body = displayText(text).trimEnd()
   const rows = body.split(/\r?\n/)
@@ -47,6 +52,7 @@ export function readResolution(text: string): { content: string; report?: Resolu
   if (json.length > 8192 || !json.startsWith('{')) return invalid
   try {
     const report = reportSchema.parse(JSON.parse(json))
+    if (report.kind === 'done' && report.release && !allowRelease) return invalid
     if ((report.kind === 'done') !== (decision === 'PASS')) return invalid
     if (!plain.trim()) return { content, error: '只有结论，缺少实际依据。请让 Bot 补充检查结果。' }
     return { content, report }
@@ -103,9 +109,13 @@ export function revisionText(revision: Revision, scope: 'local' | 'handoff' = 'l
     return [reasonLabels[r.kind] + ' · ' + r.summary, '影响 · ' + r.impact, '建议 · ' + r.next, body].join(
       '\n\n',
     )
-  if (!r.checks?.length) return body
+  const detail =
+    scope === 'local' && r.release
+      ? body + '\n\n发布建议 · ' + r.release.level + ' · ' + r.release.reason
+      : body
+  if (!r.checks?.length) return detail
   return [
-    body,
+    detail,
     '### 上线前核验',
     ...r.checks.map((text, i) => {
       // A recipient must verify their own target environment.

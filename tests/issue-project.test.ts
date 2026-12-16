@@ -131,3 +131,46 @@ test('阻止预览越界目录、敏感文件、二进制、伪装的文本、�
   await assert.rejects(projects.preview(w), /分支/)
   assert.equal(git(remote, 'branch', '--list', 'codex/*'), '')
 })
+
+test('Bot 的独立副本可以读取来源，但普通 git push origin 不能创建远端分支', async t => {
+  const { projects, remote } = fixture(t)
+  const project = await projects.prepare(52)
+  assert.equal(git(project.root, 'remote', 'get-url', 'origin'), remote)
+  assert.throws(() => git(project.root, 'push', 'origin', 'HEAD:refs/heads/codex/issue-52'))
+  assert.equal(git(remote, 'branch', '--list', 'codex/issue-52'), '')
+  assert.equal(git(remote, 'rev-parse', 'main'), project.base)
+})
+
+test('存量工程的 Issue 子进程保留本地 Git 读取，屏蔽默认推送及工作台凭据，不影响普通 Git', async t => {
+  const { root, remote } = fixture(t)
+  git(root, 'remote', 'add', 'origin', remote)
+  git(root, 'remote', 'add', 'github', 'https://github.com/liuzihua699/tandem.git')
+  // Self-development may have already protected the parent process.
+  const originalPushUrl = git(root, 'remote', 'get-url', '--push', 'origin')
+  const { issueAgentEnv } = await import('../src/main/agents/process.ts')
+  const env = issueAgentEnv(
+    { ...gitEnv, GH_TOKEN: 'fixture', GITHUB_TOKEN: 'fixture', GIT_ASKPASS: 'should-not-run' },
+    'codex',
+    'native',
+  )
+  const run = (...args: string[]) =>
+    execFileSync(gitBinary!, args, {
+      cwd: root,
+      windowsHide: true,
+      encoding: 'utf8',
+      env,
+      stdio: 'pipe',
+    }).trim()
+  assert.equal(run('rev-parse', 'HEAD'), git(root, 'rev-parse', 'HEAD'))
+  assert.equal(run('remote', 'get-url', 'github'), 'https://github.com/liuzihua699/tandem.git')
+  assert.match(run('remote', 'get-url', '--push', 'github'), /^tandem-disabled:/)
+  assert.throws(() => run('push', 'origin', 'HEAD:refs/heads/incorrect'))
+  assert.equal(git(remote, 'branch', '--list', 'incorrect'), '')
+  assert.equal(git(root, 'remote', 'get-url', '--push', 'origin'), originalPushUrl)
+  assert.equal(git(root, 'config', '--local', 'remote.origin.url'), remote)
+  assert.doesNotMatch(git(root, 'config', '--local', '--list'), /remote\.origin\.pushurl=/)
+  assert.ok(!env.GH_TOKEN && !env.GITHUB_TOKEN && !env.GIT_ASKPASS)
+  const wsl = issueAgentEnv({ WSLENV: 'TANDEM_PROVIDER_KEY/u' }, 'codex', 'wsl')
+  assert.match(wsl.WSLENV!, /GIT_CONFIG_COUNT/)
+  assert.match(wsl.WSLENV!, /TANDEM_PROVIDER_KEY/)
+})

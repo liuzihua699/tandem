@@ -183,3 +183,72 @@ test('仅当前版本的技术问题可以续查，非技术原因不得触发�
   assert.equal(w.auto, false)
   assert.equal(w.exchanges?.length ?? 0, 0)
 })
+
+test('Tandem Issue 的各角色使用项目发布约定，建议只从已通过的结构化报告交付，不干扰普通项目', () => {
+  const w = planned()
+  const release = { level: 'minor', reason: '增加批量调拨入口，旧入口仍可使用。' }
+  const text = reply({ kind: 'done', release }, 'PASS', '已实际验证两个入口。')
+  assert.doesNotMatch(prompt(w, 'A-build'), /Tandem 项目发布规则/)
+  w.issue = 31
+  for (const id of ['read', 'ask', 'plan', 'A-build', 'verify', 'accept']) {
+    const guide = prompt(w, id)
+    assert.match(guide, /Tandem 项目发布规则[\s\S]*patch[\s\S]*minor[\s\S]*major/)
+    assert.match(guide, /不能授权推送/)
+  }
+  assert.doesNotMatch(prompt(w, 'plan'), /release 是仅含/)
+  assert.match(prompt(w, 'verify'), /整个 PR/)
+  assert.match(prompt(w, 'A-build'), /release 是仅含/)
+  respond(w, 'A-build', text)
+  const step = node(w, 'A-build')
+  assert.equal(step.status, 'done')
+  assert.doesNotMatch(step.messages.at(-1)!.text, /TANDEM_REPORT/)
+  assert.match(prompt(w, 'B-build'), /增加批量调拨入口/)
+  node(w, 'B-build').inputs = { 'A-build': 'order' }
+  assert.doesNotMatch(prompt(w, 'B-build'), /增加批量调拨入口/)
+  change(w, { type: 'reopen', id: 'A-build' })
+  respond(w, 'A-build', reply({ kind: 'done', release: { ...release, push: true } }, 'PASS'))
+  assert.match(node(w, 'A-build').proofIssue!, /格式/)
+  assert.doesNotMatch(prompt(w, 'verify'), /增加批量调拨入口/)
+  const standalone = planned()
+  respond(standalone, 'A-build', text)
+  assert.equal(node(standalone, 'A-build').status, 'waiting')
+})
+
+test('发布建议按源码和验收结果预选，不能把认领、局部测试、待复核或过期结果当作整体验证', async () => {
+  const { reviewRelease, releaseWarnings } = await import('../src/shared/issue-release.ts')
+  const w = planned()
+  w.issue = 31
+  const initial = { level: 'minor' as const, reason: '预判需要新增入口' }
+  const tree = 'e'.repeat(40)
+  const assess = () => reviewRelease(w, tree, initial)
+  assert.equal(assess().recommended, undefined)
+  const done = (id: string, level: string, reason: string) =>
+    respond(w, id, reply({ kind: 'done', release: { level, reason } }, 'PASS'))
+  done('A-build', 'major', '旧格式不再支持。')
+  done('B-build', 'patch', '修复边界。')
+  assert.equal(assess().recommended, undefined)
+  done('verify', 'minor', '有新增入口，旧用法保留。')
+  assert.equal(assess().recommended, undefined)
+  const verify = node(w, 'verify')
+  verify.revisions.at(-1)!.releaseTree = tree
+  const current = assess()
+  assert.equal(current.recommended?.level, 'minor')
+  assert.equal(current.recommended?.reason, '有新增入口，旧用法保留。')
+  assert.ok(releaseWarnings(current, 'minor').some(msg => msg.includes('major')))
+  const earlier = reviewRelease(w, 'c'.repeat(40), initial)
+  assert.ok(
+    releaseWarnings(earlier, 'patch').some(msg => msg.includes('major')),
+    '降级提示必须优先显示最高风险',
+  )
+  assert.ok(releaseWarnings(current, 'major').some(msg => msg.includes('不兼容')))
+  assert.equal(reviewRelease(w, 'c'.repeat(40), initial).recommended, undefined)
+  verify.ticket = 'A'
+  assert.equal(assess().recommended, undefined)
+  verify.ticket = undefined
+  verify.proofIssue = '未收到工具结果'
+  assert.equal(assess().recommended, undefined)
+  verify.proofIssue = undefined
+  change(w, { type: 'reopen', id: 'A-build' })
+  assert.equal(assess().recommended, undefined)
+  assert.ok(!assess().signals.some(i => i.level === 'major'))
+})

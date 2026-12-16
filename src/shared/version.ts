@@ -19,14 +19,26 @@ export function releaseMarker(level: ReleaseLevel) {
 }
 
 // Only the workbench's first line is meaningful. Examples quoted later in the description are inert.
-export function planRelease(baseline: string, published: string[], labels: string[], body = '') {
-  versionParts(baseline)
+export type ReleaseSetting = { level: ReleaseLevel; source: 'label' | 'marker' | 'default' }
+export function releaseSetting(labels: string[], body = ''): ReleaseSetting {
   const marked = labels.map(s => s.toLowerCase()).filter(s => s.startsWith('release:'))
   if (marked.length > 1) throw Error('发布标签冲突。请只保留一个 release: 标签。')
-  const level = marked.length
-    ? releaseLevels.find(l => marked[0] === 'release:' + l)
-    : (releaseLevels.find(l => body.split(/\r?\n/, 1)[0] === releaseMarker(l).trim()) ?? 'patch')
-  if (!level) throw Error('发布标签应为 release:patch、release:minor 或 release:major')
+  if (marked.length) {
+    const level = releaseLevels.find(l => marked[0] === 'release:' + l)
+    if (!level) throw Error('发布标签应为 release:patch、release:minor 或 release:major')
+    return { level, source: 'label' }
+  }
+  const first = body.split(/\r?\n/, 1)[0]
+  const level = releaseLevels.find(l => first === releaseMarker(l).trim())
+  if (level) return { level, source: 'marker' }
+  if (/^\s*<!--\s*tandem-release\b/i.test(first))
+    throw Error('PR 首行发布标记无效，请修正或在 GitHub 指定发布标签。')
+  return { level: 'patch', source: 'default' }
+}
+
+export function planRelease(baseline: string, published: string[], labels: string[], body = '') {
+  versionParts(baseline)
+  const { level } = releaseSetting(labels, body)
   const base = published
     .filter(t => t.startsWith('v') && stable.test(t.slice(1)))
     .reduce((prev, tag) => (compareVersions(tag.slice(1), prev) > 0 ? tag.slice(1) : prev), baseline)

@@ -28,6 +28,7 @@ import {
 } from './resolution.ts'
 export { displayText, verdict } from './resolution.ts'
 import { phases, defaults } from './types.ts'
+import { reportsRelease } from './issue-release.ts'
 import { cautious } from './catalog.ts'
 import { botOf, assignment, bindNode } from './bots.ts'
 import { fourSteps, parseTemplate, collapseTasks, uniqueKinds } from './templates.ts'
@@ -335,7 +336,7 @@ export function settle(w: Workflow, id: string, runId: string, r: Result, eviden
     return
   }
   const agent = executor(w, s)
-  const parsed = isExecution(s) ? readResolution(r.text) : undefined
+  const parsed = isExecution(s) ? readResolution(r.text, !!w.issue && reportsRelease(s)) : undefined
   const content = parsed?.content ?? r.text
   s.messages.push({ id: uid(), at: now(), role: 'ai', text: content, agent, runId })
   if (!isManual(s)) {

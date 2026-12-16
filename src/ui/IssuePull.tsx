@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
-import { ArrowRight, FileCode2, GitBranch, GitPullRequest, RefreshCw } from 'lucide-react'
+import { ArrowRight, ChevronDown, FileCode2, GitBranch, GitPullRequest, RefreshCw, Tags } from 'lucide-react'
 import { type Issue, type IssueLink, type PullPreview, checkPullText, repository } from '../shared/issues'
-import { releaseLevels, releaseMarker } from '../shared/version'
+import { releaseLevels, type ReleaseLevel } from '../shared/version'
+import { releaseText, releaseWarnings, type ReleaseReview } from '../shared/issue-release'
 import { reviewFiles } from '../shared/issue-diff'
 import { Button, Modal, Select, useStudio } from './ui'
 import { Alert, Busy, DraftFields, issue, issueError, useDesk, useSession, useTask } from './IssueUI'
@@ -62,10 +63,114 @@ function Changes({ preview }: { preview: PullPreview }) {
   )
 }
 
-const releaseText = {
-  patch: '小改动 · 修复问题或优化现有功能',
-  minor: '新能力 · 新增独立功能，兼容已有数据',
-  major: '不兼容变更 · 需要迁移或改变已有用法',
+function ReleasePanel({
+  review,
+  level,
+  choose,
+  busy,
+  notes,
+  acknowledged,
+  acknowledge,
+}: {
+  review: ReleaseReview
+  level?: ReleaseLevel
+  choose: (level: ReleaseLevel) => void
+  busy: boolean
+  notes: string[]
+  acknowledged: boolean
+  acknowledge: (acknowledged: boolean) => void
+}) {
+  const { recommended, remote, signals } = review
+  const source =
+    remote?.source === 'label'
+      ? 'GitHub 标签 · release:' + remote.level
+      : remote?.source === 'marker'
+        ? 'PR 说明首行 · ' + remote.level
+        : remote
+          ? '未指定级别 · 默认 patch'
+          : recommended?.level === level && level
+            ? '已按集成验证预选'
+            : level
+              ? '手动选择'
+              : '待手动选择'
+  return (
+    <section className="iw-release" aria-label="发布核对">
+      <div className="iw-release-row">
+        <Tags size={15} />
+        <strong>合并后发布</strong>
+        <span className="grow" />
+        <span>{source}</span>
+      </div>
+      {remote ? (
+        <b>{releaseText[remote.level]}</b>
+      ) : (
+        <Select
+          aria-label="合并后发布"
+          value={level ?? ''}
+          disabled={busy}
+          onChange={e => choose(e.target.value as ReleaseLevel)}
+        >
+          {!level && (
+            <option value="" disabled>
+              请选择发布级别
+            </option>
+          )}
+          {releaseLevels.map(key => (
+            <option key={key} value={key}>
+              {releaseText[key]} · {key}
+            </option>
+          ))}
+        </Select>
+      )}
+      {recommended && (
+        <p>
+          <strong>集成验证建议 {recommended.level}</strong>　<span>{recommended.reason}</span>
+        </p>
+      )}
+      {signals.length > 0 && (
+        <details>
+          <summary>
+            <ChevronDown size={13} />
+            查看 {signals.length} 条判断依据
+          </summary>
+          {signals.map((row, i) => (
+            <div className="iw-release-signal" key={i}>
+              <code>{row.level}</code>
+              <div>
+                <b>{row.source}</b>
+                {row.bot ? ' · ' + row.bot : ''}
+                <p>{row.reason}</p>
+              </div>
+            </div>
+          ))}
+        </details>
+      )}
+      <div className="iw-release-hint">
+        {remote
+          ? '本次只追加代码。如需调整级别，请在 GitHub 修改 PR 发布标签，再重新预览。'
+          : 'GitHub 的发布标签优先。预计版本会显示在 PR 检查中。'}
+      </div>
+      {!!notes.length && (
+        <div className="iw-caution">
+          {notes.map(note => (
+            <p key={note}>{note}</p>
+          ))}
+          {level && (
+            <label>
+              <input
+                type="checkbox"
+                aria-label="我已核对发布风险"
+                checked={acknowledged}
+                disabled={busy}
+                onChange={e => acknowledge(e.target.checked)}
+              />
+              我已核对以上影响，确认按 {level} 提交
+            </label>
+          )}
+        </div>
+      )}
+    </section>
+  )
 }
 
 export function IssuePull({
@@ -89,8 +194,10 @@ export function IssuePull({
     pull ? '' : item.title.slice(0, 180),
   )
   const [body, setBody] = useSession('pr.body.' + item.number)
-  const [selection, setLevel] = useSession('pr.level.' + item.number, 'patch')
-  const level = releaseLevels.find(l => l === selection) ?? 'patch'
+  const [selection, setLevel] = useState<ReleaseLevel>()
+  const [acknowledged, acknowledge] = useState(false)
+  const level = preview.release.remote?.level ?? selection ?? preview.release.recommended?.level
+  const notes = releaseWarnings(preview.release, level)
   const [warning, warn] = useState('')
   const n = item.number
   const viewer = data.viewer
@@ -103,17 +210,25 @@ export function IssuePull({
     offline ||
     !!data.pending.sync ||
     !preview.files.length ||
+    !level ||
+    (!!notes.length && !acknowledged) ||
     !title.trim() ||
     (!pull && !body.trim()) ||
     !flow ||
     item.state === 'closed'
   const proposal = { title, body: pull ? '更新 PR' : body }
-  const incomplete = flow && (flow.done < flow.total || !flow.total)
   async function send() {
-    if (disabled || !viewer) return
-    const payload = pull ? proposal : { title, body: releaseMarker(level) + body.trim() }
+    if (disabled || !viewer || !level) return
+    const release = { level, acknowledged }
+    const impact =
+      '合并后发布「' +
+      releaseText[level] +
+      ' · ' +
+      level +
+      '」。GitHub 的发布标签优先。' +
+      (notes.length ? '\n' + notes.join('\n') : '')
     try {
-      checkPullText(payload)
+      checkPullText(proposal)
     } catch (e) {
       warn(issueError(e))
       return
@@ -132,7 +247,9 @@ export function IssuePull({
                 preview.files.length +
                 ' 个文件的变更。\n\n提交说明「' +
                 title +
-                '」\n\n仅更新原 PR 的代码，保留原有标题、说明和审查记录。',
+                '」\n\n' +
+                impact +
+                '\n\n仅更新原 PR 的代码，保留原有标题、说明和审查记录。',
               ok: '确认更新 PR',
             }
           : {
@@ -148,9 +265,9 @@ export function IssuePull({
                 preview.branch +
                 '，目标分支为 main。\n\n标题「' +
                 title +
-                '」\n\n合并后自动发布「' +
-                releaseText[level] +
-                '」。GitHub 的发布标签优先。\n\n请确认差异和说明中没有私密信息。合并后将关闭 #' +
+                '」\n\n' +
+                impact +
+                '\n\n请确认差异和说明中没有私密信息。合并后将关闭 #' +
                 n +
                 '。工作台不会自动合并。',
               ok: '确认推送并创建',
@@ -159,16 +276,18 @@ export function IssuePull({
     )
       return
     await task.run(async () => {
-      if (pull) await issue({ op: 'update', number: n, viewerId: viewer.id, title, digest: preview.digest })
+      if (pull)
+        await issue({ op: 'update', number: n, viewerId: viewer.id, title, digest: preview.digest, release })
       else
         await issue({
           op: 'submit',
           number: n,
           viewerId: viewer.id,
-          proposal: payload,
+          proposal,
+          release,
           digest: preview.digest,
         })
-      setLevel('')
+      setLevel(undefined)
       setBody('')
       setTitle('')
       close()
@@ -190,6 +309,8 @@ export function IssuePull({
             disabled={busy}
             onClick={() =>
               task.run(async () => {
+                acknowledge(false)
+                setLevel(undefined)
                 show(await issue<PullPreview>({ op: 'preview', number: n }))
                 warn('')
               })
@@ -254,29 +375,21 @@ export function IssuePull({
                 pr
                 disabled={busy}
               />
-              <div className="iw-fields">
-                <label>
-                  <span>合并后发布</span>
-                  <Select
-                    aria-label="合并后发布"
-                    disabled={busy}
-                    value={level}
-                    onChange={e => setLevel(e.target.value)}
-                  >
-                    {Object.entries(releaseText).map(([key, label]) => (
-                      <option key={key} value={key}>
-                        {label}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
-                <span className="hint">
-                  {{ patch: '1.9.0 → 1.9.1', minor: '1.9.0 → 1.10.0', major: '1.9.0 → 2.0.0' }[level]}
-                  （示例）。GitHub 检查里会显示预计版本。
-                </span>
-              </div>
             </>
           )}
+          <ReleasePanel
+            review={preview.release}
+            level={level}
+            busy={busy}
+            notes={notes}
+            acknowledged={acknowledged}
+            acknowledge={acknowledge}
+            choose={next => {
+              setLevel(next)
+              acknowledge(false)
+              warn('')
+            }}
+          />
           {pull ? (
             <p className="iw-note">
               下面是自 <code>{preview.base.slice(0, 10)}</code> 起的新变更，将追加到原分支。
@@ -287,11 +400,6 @@ export function IssuePull({
             </p>
           )}
           <Changes key={preview.digest} preview={preview} />
-          {incomplete && (
-            <p className="iw-caution">
-              需求尚未全部完成（{flow.done}/{flow.total}）。推送不会改变节点进度。
-            </p>
-          )}
         </>
       )}
       {state && <Busy label={state} />}

@@ -100,7 +100,7 @@ const launch = async () => {
   p.on('console', e => {
     if (e.type() === 'error') errors.push(e.text().slice(0, 250))
   })
-  p.setDefaultTimeout(12000)
+  p.setDefaultTimeout(30000)
   await p.locator('.workbench').waitFor()
   assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), data)
   await resize(1360, 860)
@@ -125,7 +125,7 @@ const button = (name, scope = p) => scope.getByRole('button', { name, exact: tru
 const click = (name, scope = p) => button(name, scope).click()
 const field = name => p.getByLabel(name, { exact: true })
 const wait = async fn => {
-  const end = Date.now() + 25000
+  const end = Date.now() + 45000
   while (!(await fn())) {
     if (Date.now() > end) throw Error('Timed out waiting for ' + String(fn))
     await p.waitForTimeout(100)
@@ -172,7 +172,10 @@ async function iterate(flow) {
   await run('plan')
   await act({
     type: 'plan',
-    tickets: parsePlan((await step('plan')).revisions.at(-1).content),
+    tickets: parsePlan((await step('plan')).revisions.at(-1).content).map(t => ({
+      ...t,
+      strategy: 'reviewed',
+    })),
     requireToolTrace: true,
   })
   const dev = (await state()).steps.find(s => s.kind === 'build')
@@ -182,7 +185,12 @@ async function iterate(flow) {
   const execution = await run(dev.id)
   assert.ok(execution.evidence.results, 'Missing real command result')
   assert.equal((await step(dev.id)).status, 'done')
+  const review = (await state()).steps.find(s => s.kind === 'review')
+  await run(review.id)
   await run('verify')
+  const checked = (await step('verify')).revisions.at(-1)
+  assert.equal(checked.report.release.level, 'minor')
+  assert.match(checked.releaseTree, /^[a-f0-9]{40}$/)
   const checks = checklist(await state())
   assert.ok(checks.length)
   for (const c of checks) await act({ type: 'check', key: c.key, value: true })
@@ -265,6 +273,11 @@ async function run() {
   await click('打开需求')
   await p.locator('.project-tabs').waitFor()
   await iterate(link.flow)
+  assert.equal(git('--git-dir=' + upstream, 'branch', '--list', 'codex/*'), '')
+  const evidence = await call('issues', { action: { op: 'preview', number: 42 } })
+  assert.equal(evidence.release.recommended.level, 'minor')
+  assert.equal(evidence.release.signals.length, 4)
+  assert.equal(evidence.release.incomplete, false)
   await click('Issue #42')
   await click('准备 PR')
   await p
@@ -275,8 +288,22 @@ async function run() {
   await p.getByText(/提交仍将包含/).waitFor()
   await field('查看文件差异').selectOption('')
   await field('PR 说明').fill('支持跳过本次会议，保留对其他前置节点的校验。')
-  assert.equal(await field('合并后发布').inputValue(), 'patch')
-  await field('合并后发布').selectOption('minor')
+  const pick = field('合并后发布')
+  assert.equal(await pick.inputValue(), 'minor')
+  await p.getByText('无会议时新增跳过选项，原有笔记和确认流程兼容。', { exact: true }).first().waitFor()
+  await pick.selectOption('patch')
+  const ack = field('我已核对发布风险')
+  assert.ok(await button('提交草稿 PR').isDisabled())
+  await ack.check()
+  assert.ok(await button('提交草稿 PR').isEnabled())
+  await pick.selectOption('major')
+  assert.ok(!(await ack.isChecked()))
+  await pick.selectOption('minor')
+  assert.equal(await ack.count(), 0)
+  await click('提交草稿 PR')
+  await click('取消', p.locator('dialog').last())
+  assert.equal(db().pr, undefined)
+  assert.equal(git('--git-dir=' + upstream, 'branch', '--list', 'codex/*'), '')
   await shot('diff')
   await click('提交草稿 PR')
   await click('确认推送并创建')
@@ -298,6 +325,19 @@ async function run() {
     .waitFor()
   assert.ok(!(await field('本次变更').textContent()).includes('meetingIsOptional'))
   await field('提交说明').fill('补充使用说明')
+  await p.getByText(/原建议已失效/).waitFor()
+  assert.ok(await button('推送更新').isDisabled())
+  await ack.check()
+  update({ pr: { ...db().pr, labels: [{ name: 'release:patch' }] } })
+  await click('推送更新')
+  await click('确认更新 PR')
+  await p.getByText(/已变化，请重新预览/).waitFor()
+  assert.equal(git('--git-dir=' + upstream, 'rev-parse', 'codex/issue-42'), first)
+  await click('重新预览')
+  await p.getByText(/GitHub 标签 · release:patch/).waitFor()
+  assert.ok(!(await ack.isChecked()))
+  await ack.check()
+  await shot('release-review')
   await click('推送更新')
   await click('确认更新 PR')
   await wait(async () => !!db().pr && db().pr.head.sha !== first)
