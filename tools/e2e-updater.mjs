@@ -186,12 +186,18 @@ try {
   await click('重启并更新')
   const closed = app.waitForEvent('close', { timeout: 130000 })
   await click('重启并更新')
-  await waitFor(
-    async () => p.isClosed() || (await p.locator('.update-problem').count()) > 0,
-    'No install result',
-  )
-  if (!p.isClosed()) throw Error(await p.locator('.update-problem').innerText())
-  await closed
+  // The window can disappear between isClosed() and the next DOM call.
+  // Wait on the app event, with the visible preflight error as the only early failure.
+  const problem = p.locator('.update-problem')
+  await Promise.race([
+    closed,
+    problem.waitFor({ state: 'visible', timeout: 120000 }).then(
+      async () => {
+        throw Error(await problem.innerText())
+      },
+      () => closed,
+    ),
+  ])
   app = undefined
   await waitFor(() => existsSync(join(data, 'probe-ready')), 'New version did not acknowledge startup')
   assert.equal(readFileSync(join(data, 'probe-ready'), 'utf8'), version)
