@@ -59,3 +59,29 @@ test('merged releases are idempotent, ignore draft tags and never move latest ba
     releaseDecision(request, [{ ...rows[0], draft: true, tag_name: 'v1.10.0' }], () => false),
   )
 })
+
+import { writeZip } from '../tools/zip.ts'
+import { unzipSync } from 'fflate'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+test('portable ZIP preserves UTF-8 filenames, empty files and chunked binaries under the requested root', t => {
+  const root = mkdtempSync(join(tmpdir(), 'tandem-archive-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const path = join(root, 'Tandem 版本', '资料')
+  mkdirSync(path, { recursive: true })
+  const data = Buffer.alloc(1024 * 1024 + 233, 123)
+  writeFileSync(join(path, '演示.txt'), '功能发布')
+  writeFileSync(join(path, 'empty.txt'), '')
+  writeFileSync(join(path, 'app.bin'), data)
+  writeFileSync(join(root, 'ignore.txt'), 'private')
+  const file = join(root, 'build.zip')
+  writeZip(file, root, ['Tandem 版本'])
+  const entries = unzipSync(readFileSync(file))
+  assert.equal(Object.keys(entries).length, 3)
+  assert.equal(Buffer.from(entries['Tandem 版本/资料/演示.txt']).toString(), '功能发布')
+  assert.equal(entries['Tandem 版本/资料/empty.txt'].length, 0)
+  assert.deepEqual(Buffer.from(entries['Tandem 版本/资料/app.bin']), data)
+  assert.throws(() => writeZip(join(root, 'invalid.zip'), root, ['../outside']), /path/)
+})

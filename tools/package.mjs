@@ -1,6 +1,7 @@
 import { createPackage, listPackage } from '@electron/asar'
 import * as ResEdit from 'resedit'
 import { unzipSync } from 'fflate'
+import { writeZip } from './zip.ts'
 import {
   readFileSync,
   writeFileSync,
@@ -172,12 +173,7 @@ console.log('Verified app.asar', files.length, 'entries')
 
 function createArchive(suffix, cwd, paths, required) {
   const archive = join(release, 'Tandem-' + meta.version + '-' + suffix + '.zip')
-  const tar = join(process.env.SystemRoot, 'System32', 'tar.exe')
-  // Windows bsdtar otherwise writes names in the system code page. ZIP readers on
-  // other machines need the UTF-8 flag and bytes, including for Chinese filenames.
-  execFileSync(tar, ['-a', '--options', 'zip:hdrcharset=UTF-8', '-cf', archive, '-C', cwd, ...paths], {
-    windowsHide: true,
-  })
+  writeZip(archive, cwd, paths)
   const bytes = readFileSync(archive)
   const entries = new Set()
   unzipSync(bytes, {
@@ -236,6 +232,7 @@ if (!process.argv.includes('--skip-zip')) {
     [
       '.github/workflows/release.yml',
       'tools/updater/main_windows.go',
+      'tools/zip.ts',
       'src/main/index.ts',
       'resources/matt/tdd/SKILL.md',
       'docs/工作流.md',
